@@ -21,7 +21,7 @@ import {
     waitForSpan,
     waitForSpanType,
 } from './otlp';
-import { runScenario, scenariosFor } from './shared';
+import { messageOf, runScenario, scenariosFor } from './shared';
 
 test.describe('js playground', () => {
     test('renders product grid', async ({ page }) => {
@@ -178,6 +178,30 @@ test.describe('js playground', () => {
         expect(root).toBeTruthy();
         expect(root?.traceId).toBe(fetchSpan.traceId);
         expect(root?.parentSpanId ?? null).toBeNull();
+    });
+
+    test('an error thrown during a navigation links to the navigation root', async ({ page, fakeFlare }) => {
+        await page.goto('/');
+        await page.waitForLoadState('networkidle');
+
+        const reportPromise = fakeFlare.waitForReport({ predicate: (record) => messageOf(record) === 'sync-throw' });
+
+        // A fresh navigation root, so the throw does not race the pageload idle window.
+        await page.getByRole('link', { name: 'Broken' }).click();
+        await page.getByTestId(testIds.brokenTrigger('sync-throw')).click();
+
+        const report = (await reportPromise).bodyJson as { traceId?: string; spanId?: string; traceSampled?: boolean };
+        expect(report.traceSampled).toBe(true);
+
+        const trace = await fakeFlare.waitForTrace({
+            timeout: 9000,
+            predicate: (record) =>
+                spansOf(record.bodyJson).some(
+                    (span) => hasSpanType(span, 'browser_navigation') && span.spanId === report.spanId,
+                ),
+        });
+        const root = spansOf(trace.bodyJson).find((span) => span.spanId === report.spanId);
+        expect(root?.traceId).toBe(report.traceId);
     });
 
     test('emits a browser_navigation root on in-app navigation', async ({ page, fakeFlare }) => {

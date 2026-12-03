@@ -2,7 +2,7 @@
 import { frozenClock } from '@flareapp/test-helpers';
 import { beforeEach, expect, test, vi } from 'vitest';
 
-import { Flare } from '../src';
+import { Flare, type FileReader, type Span } from '../src';
 import { FakeApi } from './helpers';
 
 let fakeApi: FakeApi;
@@ -143,4 +143,74 @@ test('coerces non-Error inputs to a string message and Error class', async () =>
 
     expect(fakeApi.lastReport!.message).toBe('plain string boom');
     expect(fakeApi.lastReport!.exceptionClass).toBe('Error');
+});
+
+test.each([
+    ['report()', (flare: Flare) => flare.report(new Error('x'))],
+    ['reportMessage()', (flare: Flare) => flare.reportMessage('x')],
+    ['reportUnhandledRejection()', (flare: Flare) => flare.reportUnhandledRejection('x')],
+])('%s links the report to the active span of a sampled trace', async (_, send) => {
+    client.configure({ enableTracing: true });
+
+    const span = await client.withSpan('op', (active) => send(client).then(() => active));
+
+    expect(fakeApi.lastReport!.traceId).toBe(span.traceId);
+    expect(fakeApi.lastReport!.spanId).toBe(span.spanId);
+    expect(fakeApi.lastReport!.traceSampled).toBe(true);
+});
+
+test('sends the ids of an unsampled trace with traceSampled false', async () => {
+    client.configure({ enableTracing: true, tracesSampleRate: 0 });
+
+    const span = await client.withSpan('op', (active) => client.report(new Error('x')).then(() => active));
+
+    expect(fakeApi.lastReport!.traceId).toBe(span.traceId);
+    expect(fakeApi.lastReport!.spanId).toBe(span.spanId);
+    expect(fakeApi.lastReport!.traceSampled).toBe(false);
+});
+
+test('leaves the trace fields out when no span is active', async () => {
+    client.configure({ enableTracing: true });
+
+    await client.report(new Error('x'));
+
+    expect(fakeApi.lastReport).not.toHaveProperty('traceId');
+    expect(fakeApi.lastReport).not.toHaveProperty('spanId');
+    expect(fakeApi.lastReport).not.toHaveProperty('traceSampled');
+});
+
+test('leaves the trace fields out when tracing is disabled, even inside withSpan', async () => {
+    await client.withSpan('op', () => client.report(new Error('x')));
+
+    expect(fakeApi.lastReport).not.toHaveProperty('traceId');
+    expect(fakeApi.lastReport).not.toHaveProperty('spanId');
+    expect(fakeApi.lastReport).not.toHaveProperty('traceSampled');
+});
+
+test('links the span that was active when the error was reported, not after the stack trace was read', async () => {
+    let navigationRoot: Span | undefined;
+    const fileReader: FileReader = {
+        read: async () => {
+            navigationRoot = tracingClient.startSpan('navigation');
+            tracingClient.tracer.setActiveRoot(navigationRoot);
+            return null;
+        },
+    };
+    const tracingClient = new Flare(fakeApi, undefined, fileReader).configure({
+        key: 'key',
+        debug: true,
+        enableTracing: true,
+    });
+    const pageloadRoot = tracingClient.startSpan('pageload');
+    tracingClient.tracer.setActiveRoot(pageloadRoot);
+
+    const error = new Error('x');
+    error.stack = 'Error: x\n    at boom (https://example.com/trace-link-before-stack-trace.js:1:1)';
+    await tracingClient.report(error);
+
+    expect(navigationRoot).toBeDefined();
+    expect(tracingClient.tracer.getActiveSpan()).toBe(navigationRoot);
+    expect(fakeApi.lastReport!.traceId).toBe(pageloadRoot.traceId);
+    expect(fakeApi.lastReport!.spanId).toBe(pageloadRoot.spanId);
+    expect(fakeApi.lastReport!.traceSampled).toBe(true);
 });

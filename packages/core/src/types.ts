@@ -110,6 +110,9 @@ export type Report = {
     openFrameIndex?: number;
     applicationPath?: string;
     overriddenGrouping?: OverriddenGrouping | null;
+    traceId?: string;
+    spanId?: string;
+    traceSampled?: boolean;
     stacktrace: StackFrame[];
     events: SpanEvent[];
     attributes: Attributes;
