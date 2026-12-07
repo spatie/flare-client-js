@@ -30,6 +30,8 @@ const SPAN_SCOPE_EXCLUDED_KEYS: readonly string[] = USER_IDENTITY_KEYS.filter((k
 
 export type ContextCollector = (config: Readonly<Config>) => Attributes;
 
+type TraceLink = Required<Pick<Report, 'traceId' | 'spanId' | 'traceSampled'>>;
+
 const DEFAULT_SDK_NAME = '@flareapp/core';
 
 export class Flare {
@@ -382,6 +384,7 @@ export class Flare {
         }
 
         const seenAtUnixNano = Date.now() * 1_000_000;
+        const traceLink = this.captureTraceLink();
 
         // Turn a non-Error value into a real Error, so there is always a stack to walk. The parameter is
         // typed as Error to keep the common call easy, but consumers may pass anything.
@@ -392,7 +395,7 @@ export class Flare {
             return;
         }
 
-        const report = await this.createReportFromError(errorToReport, attributes, seenAtUnixNano);
+        const report = await this.createReport(errorToReport, attributes, seenAtUnixNano, traceLink);
         if (!report) {
             return;
         }
@@ -424,6 +427,7 @@ export class Flare {
             extraAttributes: attributes,
             code: undefined,
             seenAtUnixNano,
+            traceLink: this.captureTraceLink(),
         });
 
         return this.sendReport(report);
@@ -443,6 +447,7 @@ export class Flare {
         }
 
         const seenAtUnixNano = Date.now() * 1_000_000;
+        const traceLink = this.captureTraceLink();
         const stackTrace = await createStackTrace(new Error(), this._config.debug, this.fileReader);
         // Drop the top frame so reportMessage itself doesn't appear as the call site.
         stackTrace.shift();
@@ -456,15 +461,25 @@ export class Flare {
             extraAttributes: attributes,
             code: undefined,
             seenAtUnixNano,
+            traceLink,
         });
 
         return this.sendReport(report);
     }
 
-    async createReportFromError(
+    createReportFromError(
         error: Error,
         attributes: Attributes = {},
         seenAtUnixNano: number = Date.now() * 1_000_000,
+    ): Promise<Report | false> {
+        return this.createReport(error, attributes, seenAtUnixNano, this.captureTraceLink());
+    }
+
+    private async createReport(
+        error: Error,
+        attributes: Attributes,
+        seenAtUnixNano: number,
+        traceLink: TraceLink | undefined,
     ): Promise<Report | false> {
         if (!assert(error, 'No error provided.', this._config.debug)) {
             return false;
@@ -485,7 +500,22 @@ export class Flare {
             extraAttributes: attributes,
             code: extractCode(error),
             seenAtUnixNano,
+            traceLink,
         });
+    }
+
+    // Read before the first await of a report: beforeEvaluate and the stack trace can take a while, and a
+    // new navigation root may replace the active span meanwhile. With tracing off, spans are inert and
+    // carry random trace ids that no trace will ever have.
+    private captureTraceLink(): TraceLink | undefined {
+        if (!this._config.enableTracing) {
+            return undefined;
+        }
+        const span = this._tracer.getActiveSpan();
+        if (!span) {
+            return undefined;
+        }
+        return { traceId: span.traceId, spanId: span.spanId, traceSampled: span.isRecording };
     }
 
     private buildBaseAttributes(): Attributes {
@@ -609,6 +639,7 @@ export class Flare {
         extraAttributes: Attributes;
         code: string | undefined;
         seenAtUnixNano: number;
+        traceLink: TraceLink | undefined;
     }): Report {
         const activeScope = this.scopeProvider.active();
         const attributes = this.assembleAttributes(this.contextCollector(this._config), input.extraAttributes, true);
@@ -636,6 +667,11 @@ export class Flare {
         }
         if (input.code !== undefined) {
             report.code = input.code;
+        }
+        if (input.traceLink) {
+            report.traceId = input.traceLink.traceId;
+            report.spanId = input.traceLink.spanId;
+            report.traceSampled = input.traceLink.traceSampled;
         }
 
         return report;
