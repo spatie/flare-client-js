@@ -254,6 +254,14 @@ describe('flareSourcemaps plugin', () => {
     });
 
     describe('plugin added more than once', () => {
+        test('logs no warning when the plugin is added once', () => {
+            const logger = createLogger();
+
+            createPlugin({}, { logger });
+
+            expect(logger.warn).not.toHaveBeenCalled();
+        });
+
         test('only the last instance uploads, with the version that ends up in the bundle', async () => {
             const first = createUnresolvedPlugin({ version: 'first' });
             const last = createUnresolvedPlugin({ version: 'last' });

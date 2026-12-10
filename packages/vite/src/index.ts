@@ -84,7 +84,7 @@ export default function flareSourcemaps({
                 // A later config hook overrides an earlier define, so the bundle has the version of the last instance.
                 if (instances.at(-1) === plugin) {
                     log(
-                        `flareSourcemaps() is in the Vite plugins ${instances.length} times. Only the last one uploads sourcemaps.`,
+                        `flareSourcemaps() is in the Vite plugins ${instances.length} times. Is this deliberate? If not, make sure you are only adding the Flare plugin once. The last registered plugin will be the one that uploads sourcemaps.`,
                         'warn',
                     );
                 } else {
