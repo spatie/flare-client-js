@@ -3,7 +3,7 @@ import { existsSync, readFileSync, unlinkSync } from 'node:fs';
 import { FlareApi } from '@flareapp/flare-api';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 
-import flareSourcemaps from '../src/index';
+import flareSourcemaps, { type FlareVitePluginOptions } from '../src/index';
 
 vi.mock('node:fs', () => ({
     existsSync: vi.fn(),
@@ -11,17 +11,30 @@ vi.mock('node:fs', () => ({
     unlinkSync: vi.fn(),
 }));
 
-function createPlugin(
-    { apiKey = 'test-key', ...rest }: Parameters<typeof flareSourcemaps>[0] = { apiKey: 'test-key' },
-) {
+function createLogger() {
+    return { info: vi.fn(), warn: vi.fn(), error: vi.fn() };
+}
+
+function createUnresolvedPlugin(options: Partial<FlareVitePluginOptions> = {}) {
     const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    const plugin = flareSourcemaps({ apiKey, ...rest }) as any;
+    const plugin = flareSourcemaps({ apiKey: 'test-key', ...options }) as any;
     warnSpy.mockRestore();
 
     plugin.config({}, { mode: 'production' });
-    plugin.configResolved({ logger: { info: vi.fn(), error: vi.fn() }, base: '/' });
 
     return plugin;
+}
+
+function createPlugin(options: Partial<FlareVitePluginOptions> = {}, resolvedConfig: Record<string, unknown> = {}) {
+    const plugin = createUnresolvedPlugin(options);
+    plugin.configResolved({ logger: createLogger(), base: '/', plugins: [plugin], ...resolvedConfig });
+
+    return plugin;
+}
+
+function mockSourcemapFiles(content = '{"mappings":""}') {
+    vi.mocked(existsSync).mockReturnValue(true);
+    vi.mocked(readFileSync).mockReturnValue(content);
 }
 
 beforeEach(() => {
@@ -102,8 +115,7 @@ describe('flareSourcemaps plugin', () => {
         test('discovers .map files from bundle keys, not from the filesystem', async () => {
             const plugin = createPlugin();
             const uploadSpy = vi.mocked(FlareApi.prototype.uploadSourcemap).mockResolvedValue();
-            vi.mocked(existsSync).mockReturnValue(true);
-            vi.mocked(readFileSync).mockReturnValue('{"mappings":"AAAA"}');
+            mockSourcemapFiles('{"mappings":"AAAA"}');
 
             await plugin.writeBundle(
                 { dir: '/dist' },
@@ -123,8 +135,7 @@ describe('flareSourcemaps plugin', () => {
         test('ignores non-.map entries in the bundle', async () => {
             const plugin = createPlugin();
             const uploadSpy = vi.mocked(FlareApi.prototype.uploadSourcemap).mockResolvedValue();
-            vi.mocked(existsSync).mockReturnValue(true);
-            vi.mocked(readFileSync).mockReturnValue('{"mappings":"AAAA"}');
+            mockSourcemapFiles('{"mappings":"AAAA"}');
 
             await plugin.writeBundle(
                 { dir: '/dist' },
@@ -152,8 +163,7 @@ describe('flareSourcemaps plugin', () => {
         test('reads sourcemap content from disk for each bundle .map entry', async () => {
             const plugin = createPlugin();
             vi.mocked(FlareApi.prototype.uploadSourcemap).mockResolvedValue();
-            vi.mocked(existsSync).mockReturnValue(true);
-            vi.mocked(readFileSync).mockReturnValue('{"version":3,"mappings":"AAAA"}');
+            mockSourcemapFiles('{"version":3,"mappings":"AAAA"}');
 
             await plugin.writeBundle({ dir: '/dist' }, { 'assets/app.js.map': {} });
 
@@ -161,16 +171,10 @@ describe('flareSourcemaps plugin', () => {
         });
 
         test('prefixes originalFile with resolved base path', async () => {
-            const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
-            const plugin = flareSourcemaps({ apiKey: 'test-key', base: '/my-app/' }) as any;
-            warnSpy.mockRestore();
-
-            plugin.config({}, { mode: 'production' });
-            plugin.configResolved({ logger: { info: vi.fn(), error: vi.fn() }, base: '/' });
+            const plugin = createPlugin({ base: '/my-app/' });
 
             const uploadSpy = vi.mocked(FlareApi.prototype.uploadSourcemap).mockResolvedValue();
-            vi.mocked(existsSync).mockReturnValue(true);
-            vi.mocked(readFileSync).mockReturnValue('{"mappings":""}');
+            mockSourcemapFiles();
 
             await plugin.writeBundle({ dir: '/dist' }, { 'assets/app.js.map': {} });
 
@@ -178,16 +182,10 @@ describe('flareSourcemaps plugin', () => {
         });
 
         test('uses bundle-relative path without base prefix for SSR builds', async () => {
-            const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
-            const plugin = flareSourcemaps({ apiKey: 'test-key', base: '/my-app/' }) as any;
-            warnSpy.mockRestore();
-
-            plugin.config({}, { mode: 'production' });
-            plugin.configResolved({ logger: { info: vi.fn(), error: vi.fn() }, base: '/', build: { ssr: true } });
+            const plugin = createPlugin({ base: '/my-app/' }, { build: { ssr: true } });
 
             const uploadSpy = vi.mocked(FlareApi.prototype.uploadSourcemap).mockResolvedValue();
-            vi.mocked(existsSync).mockReturnValue(true);
-            vi.mocked(readFileSync).mockReturnValue('{"mappings":""}');
+            mockSourcemapFiles();
 
             await plugin.writeBundle({ dir: '/build/server' }, { 'chunks/0.js.map': {} });
 
@@ -205,8 +203,7 @@ describe('flareSourcemaps plugin', () => {
 
         test('continues uploading remaining sourcemaps when one fails', async () => {
             const plugin = createPlugin();
-            vi.mocked(existsSync).mockReturnValue(true);
-            vi.mocked(readFileSync).mockReturnValue('{"mappings":""}');
+            mockSourcemapFiles();
 
             const uploadSpy = vi.mocked(FlareApi.prototype.uploadSourcemap);
             uploadSpy.mockRejectedValueOnce(new Error('upload failed')).mockResolvedValueOnce();
@@ -223,9 +220,8 @@ describe('flareSourcemaps plugin', () => {
         });
 
         test('only deletes sourcemaps that uploaded successfully', async () => {
-            const plugin = createPlugin({ apiKey: 'test-key', removeSourcemaps: true });
-            vi.mocked(existsSync).mockReturnValue(true);
-            vi.mocked(readFileSync).mockReturnValue('{"mappings":""}');
+            const plugin = createPlugin({ removeSourcemaps: true });
+            mockSourcemapFiles();
 
             const uploadSpy = vi.mocked(FlareApi.prototype.uploadSourcemap);
             uploadSpy.mockRejectedValueOnce(new Error('upload failed')).mockResolvedValueOnce();
@@ -245,8 +241,7 @@ describe('flareSourcemaps plugin', () => {
         test('hands every sourcemap to one pooled upload', async () => {
             const plugin = createPlugin();
             const pooledUpload = vi.spyOn(FlareApi.prototype, 'uploadSourcemaps');
-            vi.mocked(existsSync).mockReturnValue(true);
-            vi.mocked(readFileSync).mockReturnValue('{"mappings":""}');
+            mockSourcemapFiles();
 
             await plugin.writeBundle({ dir: '/dist' }, { 'assets/app.js.map': {}, 'assets/vendor.js.map': {} });
 
@@ -255,6 +250,75 @@ describe('flareSourcemaps plugin', () => {
                 expect.objectContaining({ originalFile: '/assets/app.js' }),
                 expect.objectContaining({ originalFile: '/assets/vendor.js' }),
             ]);
+        });
+    });
+
+    describe('plugin added more than once', () => {
+        test('only the last instance uploads, with the version that ends up in the bundle', async () => {
+            const first = createUnresolvedPlugin({ version: 'first' });
+            const last = createUnresolvedPlugin({ version: 'last' });
+            const logger = createLogger();
+            for (const plugin of [first, last]) {
+                plugin.configResolved({ logger, base: '/', plugins: [first, last] });
+            }
+            const uploadSpy = vi.mocked(FlareApi.prototype.uploadSourcemap);
+            mockSourcemapFiles();
+
+            await first.writeBundle({ dir: '/dist' }, { 'assets/app.js.map': {} });
+            await last.writeBundle({ dir: '/dist' }, { 'assets/app.js.map': {} });
+
+            expect(uploadSpy).toHaveBeenCalledTimes(1);
+            expect(uploadSpy.mock.contexts[0]).toMatchObject({ version: 'last' });
+            expect(logger.warn).toHaveBeenCalledTimes(1);
+            expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('is in the Vite plugins 2 times'));
+        });
+    });
+
+    describe('several outputs in one build', () => {
+        const bundle = { 'assets/app.js.map': {} };
+
+        test('uploads a sourcemap only once', async () => {
+            const plugin = createPlugin();
+            const uploadSpy = vi.mocked(FlareApi.prototype.uploadSourcemap);
+            mockSourcemapFiles();
+
+            await plugin.writeBundle({ dir: '/dist' }, bundle);
+            await plugin.writeBundle({ dir: '/dist' }, bundle);
+
+            expect(uploadSpy).toHaveBeenCalledTimes(1);
+        });
+
+        test('uploads again when the sourcemap content is different', async () => {
+            const plugin = createPlugin();
+            const uploadSpy = vi.mocked(FlareApi.prototype.uploadSourcemap);
+            mockSourcemapFiles();
+
+            await plugin.writeBundle({ dir: '/dist' }, bundle);
+            vi.mocked(readFileSync).mockReturnValue('{"mappings":"AAAA"}');
+            await plugin.writeBundle({ dir: '/dist' }, bundle);
+
+            expect(uploadSpy).toHaveBeenCalledTimes(2);
+        });
+
+        test('tries a failed upload again in the next output', async () => {
+            const plugin = createPlugin();
+            const uploadSpy = vi.mocked(FlareApi.prototype.uploadSourcemap).mockRejectedValueOnce(new Error('520'));
+            mockSourcemapFiles();
+
+            await plugin.writeBundle({ dir: '/dist' }, bundle);
+            await plugin.writeBundle({ dir: '/dist' }, bundle);
+
+            expect(uploadSpy).toHaveBeenCalledTimes(2);
+        });
+
+        test('also removes the sourcemaps that it did not upload again', async () => {
+            const plugin = createPlugin({ removeSourcemaps: true });
+            mockSourcemapFiles();
+
+            await plugin.writeBundle({ dir: '/dist' }, bundle);
+            await plugin.writeBundle({ dir: '/dist' }, bundle);
+
+            expect(unlinkSync).toHaveBeenCalledTimes(2);
         });
     });
 });
