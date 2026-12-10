@@ -10,8 +10,8 @@ class FlareApiError extends Error {
     }
 }
 
-// Cloudflare's 525 (origin TLS handshake failure) can be transient.
-const RETRIABLE_STATUS_CODES = new Set([429, 502, 503, 504, 525]);
+// Cloudflare's 520-525 errors (origin down, timeout, TLS failure) can be transient.
+const RETRIABLE_STATUS_CODES = new Set([429, 500, 502, 503, 504, 520, 521, 522, 523, 524, 525]);
 
 // Flare accepts a limited number of connections, so uploads run in a small pool.
 const MAX_CONCURRENT_UPLOADS = 10;

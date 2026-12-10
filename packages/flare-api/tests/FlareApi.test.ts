@@ -106,7 +106,9 @@ describe('FlareApi', () => {
             expect(fetch).toHaveBeenCalledTimes(3);
         });
 
-        test.each([502, 503, 504, 525])('retries on %i', async (status) => {
+        const retriableStatusCodes = [500, 502, 503, 504, 520, 521, 522, 523, 524, 525];
+
+        test.each(retriableStatusCodes)('retries on %i', async (status) => {
             vi.mocked(fetch)
                 .mockResolvedValueOnce(new Response('', { status }))
                 .mockResolvedValueOnce(new Response('{}', { status: 200 }));
@@ -179,7 +181,7 @@ describe('FlareApi', () => {
             await assertion;
         });
 
-        test.each([503, 525])('throws after max retries exhausted for %i', async (status) => {
+        test.each(retriableStatusCodes)('throws after max retries exhausted for %i', async (status) => {
             vi.mocked(fetch).mockResolvedValue(new Response('', { status }));
 
             const api = new FlareApi('https://flare.test/api', 'key', 'v1');
