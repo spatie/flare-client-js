@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 
+import { describeUploadFailures } from '../src/describeUploadFailures';
 import { FlareApi } from '../src/FlareApi';
 import { createConcurrencyProbe } from './helpers/concurrencyProbe';
 
@@ -74,6 +75,26 @@ describe('FlareApi', () => {
             ]);
 
             expect(results.map((result) => result.status)).toEqual(['fulfilled', 'rejected', 'fulfilled']);
+        });
+
+        test('starts no new uploads after 20 failed uploads', async () => {
+            vi.mocked(fetch).mockImplementation(async () => new Response('bad request', { status: 400 }));
+
+            const api = new FlareApi('https://flare.test/api', 'key', 'v1');
+            const sourcemaps = Array.from({ length: 50 }, (_, i) => ({
+                originalFile: `/chunk-${i}.js`,
+                content: '{}',
+            }));
+
+            const results = await api.uploadSourcemaps(sourcemaps);
+
+            // The uploads that already run when the 20th one fails still finish.
+            expect(vi.mocked(fetch).mock.calls.length).toBeGreaterThanOrEqual(20);
+            expect(vi.mocked(fetch).mock.calls.length).toBeLessThan(30);
+            expect(results.every((result) => result.status === 'rejected')).toBe(true);
+            expect(describeUploadFailures(results).at(-1)).toMatch(
+                /^Stopped after 20 failed uploads\. Did not upload the other \d+ sourcemap\(s\)\.$/,
+            );
         });
     });
 

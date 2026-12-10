@@ -238,6 +238,25 @@ describe('flareSourcemaps plugin', () => {
             expect(unlinkSync).toHaveBeenCalledWith(expect.stringContaining('ok.js.map'));
         });
 
+        test('logs one line for the uploads that it did not start after too many failures', async () => {
+            const logger = createLogger();
+            const plugin = createPlugin({ removeSourcemaps: true }, { logger });
+            mockSourcemapFiles();
+            const uploadSpy = vi.mocked(FlareApi.prototype.uploadSourcemap).mockRejectedValue(new Error('500'));
+            const bundle = Object.fromEntries(Array.from({ length: 50 }, (_, i) => [`assets/chunk-${i}.js.map`, {}]));
+
+            await plugin.writeBundle({ dir: '/dist' }, bundle);
+
+            expect(uploadSpy.mock.calls.length).toBeLessThan(30);
+            expect(logger.error).toHaveBeenCalledWith(
+                expect.stringMatching(
+                    /Stopped after 20 failed uploads\. Did not upload the other \d+ sourcemap\(s\)\./,
+                ),
+            );
+            expect(logger.error).toHaveBeenCalledWith('@flareapp/vite: 50/50 sourcemap upload(s) failed.');
+            expect(unlinkSync).not.toHaveBeenCalled();
+        });
+
         test('hands every sourcemap to one pooled upload', async () => {
             const plugin = createPlugin();
             const pooledUpload = vi.spyOn(FlareApi.prototype, 'uploadSourcemaps');

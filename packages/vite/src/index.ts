@@ -2,7 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, readFileSync, unlinkSync } from 'node:fs';
 import { resolve } from 'node:path';
 
-import { FlareApi } from '@flareapp/flare-api';
+import { describeUploadFailures, FlareApi } from '@flareapp/flare-api';
 import { type Plugin, type ResolvedConfig } from 'vite';
 
 import type { FlareVitePluginOptions, Sourcemap } from './types';
@@ -159,8 +159,8 @@ export default function flareSourcemaps({
                 });
 
                 if (failed.length > 0) {
-                    for (const result of failed) {
-                        log(`Upload failed: ${result.reason}`, 'error');
+                    for (const message of describeUploadFailures(results)) {
+                        log(message, 'error');
                     }
                     log(`${failed.length}/${pending.length} sourcemap upload(s) failed.`, 'error');
                 } else {

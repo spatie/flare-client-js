@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { readFileSync, unlinkSync } from 'node:fs';
 import { join } from 'node:path';
 
-import { FlareApi, type Sourcemap } from '@flareapp/flare-api';
+import { describeUploadFailures, FlareApi, type Sourcemap } from '@flareapp/flare-api';
 import webpack, { type Compiler, type Compilation } from 'webpack';
 
 import type { FlareWebpackPluginOptions } from './types';
@@ -71,14 +71,10 @@ export class FlareWebpackPlugin {
 
             const results = await flare.uploadSourcemaps(sourcemaps.map(({ sourcemap }) => sourcemap));
 
-            const failed = results.filter((r) => r.status === 'rejected');
-            if (failed.length > 0) {
-                for (const result of failed) {
-                    compilation.warnings.push(
-                        new webpack.WebpackError(
-                            `@flareapp/webpack: Upload failed: ${(result as PromiseRejectedResult).reason}`,
-                        ),
-                    );
+            const failures = describeUploadFailures(results);
+            if (failures.length > 0) {
+                for (const message of failures) {
+                    compilation.warnings.push(new webpack.WebpackError(`@flareapp/webpack: ${message}`));
                 }
             } else {
                 log('Successfully uploaded all sourcemaps to Flare.');
