@@ -1,13 +1,20 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, readFileSync, unlinkSync } from 'node:fs';
 import { resolve } from 'node:path';
 
-import { FlareApi } from '@flareapp/flare-api';
+import { describeUploadFailures, FlareApi } from '@flareapp/flare-api';
 import { type Plugin, type ResolvedConfig } from 'vite';
 
 import type { FlareVitePluginOptions, Sourcemap } from './types';
 
 export type { FlareVitePluginOptions, Sourcemap } from './types';
+
+const PLUGIN_NAME = 'flare-vite-plugin';
+
+// The content is part of the key, so outputs that differ still upload.
+function sourcemapKey({ originalFile, content }: Sourcemap): string {
+    return `${originalFile}:${createHash('sha256').update(content).digest('hex')}`;
+}
 
 export default function flareSourcemaps({
     apiKey,
@@ -22,22 +29,17 @@ export default function flareSourcemaps({
     let enableUpload = false;
     let isSsrBuild = false;
 
+    // writeBundle runs once per output. A key in this set is already on Flare under the same version.
+    const uploadedKeys = new Set<string>();
+
     const flare = new FlareApi(apiEndpoint, apiKey, version);
 
-    function log(message: string, isError = false) {
+    function log(message: string, level: 'info' | 'warn' | 'error' = 'info') {
         const formatted = `@flareapp/vite: ${message}`;
-        if (isError) {
-            if (logger) {
-                logger.error(formatted);
-            } else {
-                console.error(formatted);
-            }
+        if (logger) {
+            logger[level](formatted);
         } else {
-            if (logger) {
-                logger.info(formatted);
-            } else {
-                console.log(formatted);
-            }
+            console[level](formatted);
         }
     }
 
@@ -45,8 +47,8 @@ export default function flareSourcemaps({
         console.warn('@flareapp/vite: No Flare API key provided, sourcemap upload disabled.');
     }
 
-    return {
-        name: 'flare-vite-plugin',
+    const plugin: Plugin = {
+        name: PLUGIN_NAME,
         apply: 'build',
         enforce: 'post',
 
@@ -76,6 +78,19 @@ export default function flareSourcemaps({
             if (!resolvedBase.endsWith('/')) {
                 resolvedBase += '/';
             }
+
+            const instances = config.plugins.filter(({ name }) => name === PLUGIN_NAME);
+            if (instances.length > 1) {
+                // A later config hook overrides an earlier define, so the bundle has the version of the last instance.
+                if (instances.at(-1) === plugin) {
+                    log(
+                        `flareSourcemaps() is in the Vite plugins ${instances.length} times. Is this deliberate? If not, make sure you are only adding the Flare plugin once. The last registered plugin will be the one that uploads sourcemaps.`,
+                        'warn',
+                    );
+                } else {
+                    enableUpload = false;
+                }
+            }
         },
 
         async writeBundle(outputOptions, bundle) {
@@ -96,7 +111,7 @@ export default function flareSourcemaps({
                 const sourceFilePath = resolve(outputDir, sourceFileName);
 
                 if (!existsSync(sourceFilePath)) {
-                    log(`No corresponding source found for "${fileName}"`, true);
+                    log(`No corresponding source found for "${fileName}"`, 'error');
                     continue;
                 }
 
@@ -113,7 +128,7 @@ export default function flareSourcemaps({
                         originalFile,
                     });
                 } catch (error) {
-                    log(`Error reading sourcemap ${sourcemapPath}: ${error}`, true);
+                    log(`Error reading sourcemap ${sourcemapPath}: ${error}`, 'error');
                 }
             }
 
@@ -121,33 +136,53 @@ export default function flareSourcemaps({
                 return;
             }
 
-            log(`Uploading ${sourcemaps.length} sourcemap(s) to Flare.`);
+            const entries = sourcemaps.map((sourcemap) => ({ sourcemap, key: sourcemapKey(sourcemap) }));
+            const pending = entries.filter(({ key }) => !uploadedKeys.has(key));
+            const skipped = entries.length - pending.length;
 
-            const results = await flare.uploadSourcemaps(sourcemaps);
+            if (skipped > 0) {
+                log(`Skipped ${skipped} sourcemap(s) that this build already uploaded.`);
+            }
 
-            const failed = results.filter((r) => r.status === 'rejected');
-            if (failed.length > 0) {
-                for (const result of failed) {
-                    log(`Upload failed: ${(result as PromiseRejectedResult).reason}`, true);
+            if (pending.length > 0) {
+                log(`Uploading ${pending.length} sourcemap(s) to Flare.`);
+
+                const results = await flare.uploadSourcemaps(pending.map(({ sourcemap }) => sourcemap));
+
+                const failed: PromiseRejectedResult[] = [];
+                results.forEach((result, i) => {
+                    if (result.status === 'fulfilled') {
+                        uploadedKeys.add(pending[i].key);
+                    } else {
+                        failed.push(result);
+                    }
+                });
+
+                if (failed.length > 0) {
+                    for (const message of describeUploadFailures(results)) {
+                        log(message, 'error');
+                    }
+                    log(`${failed.length}/${pending.length} sourcemap upload(s) failed.`, 'error');
+                } else {
+                    log('Successfully uploaded all sourcemaps to Flare.');
                 }
-                log(`${failed.length}/${sourcemaps.length} sourcemap upload(s) failed.`, true);
-            } else {
-                log('Successfully uploaded all sourcemaps to Flare.');
             }
 
             if (removeSourcemaps) {
-                for (let i = 0; i < sourcemaps.length; i++) {
-                    if (results[i].status === 'rejected') {
+                for (const { sourcemap, key } of entries) {
+                    if (!uploadedKeys.has(key)) {
                         continue;
                     }
                     try {
-                        unlinkSync(sourcemaps[i].sourcemapPath);
+                        unlinkSync(sourcemap.sourcemapPath);
                     } catch (error) {
-                        log(`Error removing ${sourcemaps[i].sourcemapPath}: ${error}`, true);
+                        log(`Error removing ${sourcemap.sourcemapPath}: ${error}`, 'error');
                     }
                 }
                 log('Removed sourcemap files from build output.');
             }
         },
     };
+
+    return plugin;
 }

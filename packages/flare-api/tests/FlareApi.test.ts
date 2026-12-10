@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 
+import { describeUploadFailures } from '../src/describeUploadFailures';
 import { FlareApi } from '../src/FlareApi';
 import { createConcurrencyProbe } from './helpers/concurrencyProbe';
 
@@ -75,6 +76,26 @@ describe('FlareApi', () => {
 
             expect(results.map((result) => result.status)).toEqual(['fulfilled', 'rejected', 'fulfilled']);
         });
+
+        test('starts no new uploads after 20 failed uploads', async () => {
+            vi.mocked(fetch).mockImplementation(async () => new Response('bad request', { status: 400 }));
+
+            const api = new FlareApi('https://flare.test/api', 'key', 'v1');
+            const sourcemaps = Array.from({ length: 50 }, (_, i) => ({
+                originalFile: `/chunk-${i}.js`,
+                content: '{}',
+            }));
+
+            const results = await api.uploadSourcemaps(sourcemaps);
+
+            // The uploads that already run when the 20th one fails still finish.
+            expect(vi.mocked(fetch).mock.calls.length).toBeGreaterThanOrEqual(20);
+            expect(vi.mocked(fetch).mock.calls.length).toBeLessThan(30);
+            expect(results.every((result) => result.status === 'rejected')).toBe(true);
+            expect(describeUploadFailures(results).at(-1)).toMatch(
+                /^Stopped after 20 failed uploads\. Did not upload the other \d+ sourcemap\(s\)\.$/,
+            );
+        });
     });
 
     describe('retry logic', () => {
@@ -106,7 +127,9 @@ describe('FlareApi', () => {
             expect(fetch).toHaveBeenCalledTimes(3);
         });
 
-        test.each([502, 503, 504, 525])('retries on %i', async (status) => {
+        const retriableStatusCodes = [500, 502, 503, 504, 520, 521, 522, 523, 524, 525];
+
+        test.each(retriableStatusCodes)('retries on %i', async (status) => {
             vi.mocked(fetch)
                 .mockResolvedValueOnce(new Response('', { status }))
                 .mockResolvedValueOnce(new Response('{}', { status: 200 }));
@@ -179,7 +202,7 @@ describe('FlareApi', () => {
             await assertion;
         });
 
-        test.each([503, 525])('throws after max retries exhausted for %i', async (status) => {
+        test.each(retriableStatusCodes)('throws after max retries exhausted for %i', async (status) => {
             vi.mocked(fetch).mockResolvedValue(new Response('', { status }));
 
             const api = new FlareApi('https://flare.test/api', 'key', 'v1');

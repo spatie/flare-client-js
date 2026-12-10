@@ -10,11 +10,14 @@ class FlareApiError extends Error {
     }
 }
 
-// Cloudflare's 525 (origin TLS handshake failure) can be transient.
-const RETRIABLE_STATUS_CODES = new Set([429, 502, 503, 504, 525]);
+// Cloudflare's 520-525 errors (origin down, timeout, TLS failure) can be transient.
+const RETRIABLE_STATUS_CODES = new Set([429, 500, 502, 503, 504, 520, 521, 522, 523, 524, 525]);
 
 // Flare accepts a limited number of connections, so uploads run in a small pool.
 const MAX_CONCURRENT_UPLOADS = 10;
+
+// A broken API fails every upload, so stop early instead of retrying the whole list.
+const MAX_FAILED_UPLOADS = 20;
 
 function describeNetworkError(error: unknown): string {
     if (!(error instanceof Error)) {
@@ -48,8 +51,11 @@ export class FlareApi {
     }
 
     uploadSourcemaps(sourcemaps: readonly Sourcemap[]): Promise<PromiseSettledResult<void>[]> {
-        return settleWithConcurrency(sourcemaps, MAX_CONCURRENT_UPLOADS, (sourcemap) =>
-            this.uploadSourcemap(sourcemap),
+        return settleWithConcurrency(
+            sourcemaps,
+            MAX_CONCURRENT_UPLOADS,
+            (sourcemap) => this.uploadSourcemap(sourcemap),
+            MAX_FAILED_UPLOADS,
         );
     }
 

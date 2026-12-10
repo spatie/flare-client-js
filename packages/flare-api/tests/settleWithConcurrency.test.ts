@@ -1,6 +1,6 @@
 import { describe, expect, test, vi } from 'vitest';
 
-import { settleWithConcurrency } from '../src/settleWithConcurrency';
+import { settleWithConcurrency, TooManyFailuresError } from '../src/settleWithConcurrency';
 import { createConcurrencyProbe } from './helpers/concurrencyProbe';
 
 describe('settleWithConcurrency', () => {
@@ -59,6 +59,30 @@ describe('settleWithConcurrency', () => {
         expect(results[0]).toEqual({ status: 'fulfilled', value: 0 });
         expect(results[1]).toEqual({ status: 'rejected', reason: new Error('boom') });
         expect(results[2]).toEqual({ status: 'fulfilled', value: 2 });
+    });
+
+    test('starts no new tasks after the failure limit', async () => {
+        const task = vi.fn(async (item: number) => {
+            if (item !== 1) {
+                throw new Error('boom');
+            }
+            return item;
+        });
+
+        const results = await settleWithConcurrency([0, 1, 2, 3, 4], 1, task, 2);
+
+        expect(task).toHaveBeenCalledTimes(3);
+        expect(results.map((result) => result.status)).toEqual([
+            'rejected',
+            'fulfilled',
+            'rejected',
+            'rejected',
+            'rejected',
+        ]);
+        expect(results.slice(3)).toEqual([
+            { status: 'rejected', reason: new TooManyFailuresError(2) },
+            { status: 'rejected', reason: new TooManyFailuresError(2) },
+        ]);
     });
 
     test('returns an empty list for an empty input', async () => {
