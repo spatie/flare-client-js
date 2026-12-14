@@ -126,7 +126,7 @@ describe('withFlareSourcemaps', () => {
                 apiEndpoint: 'https://flareapp.io/api/sourcemaps',
                 version: 'v42',
                 clientPublicPath: '/_next/',
-                removeClientSourcemaps: true,
+                removeSourcemaps: true,
             });
         });
 
@@ -147,6 +147,29 @@ describe('withFlareSourcemaps', () => {
 
             expect(userHook).toHaveBeenCalledWith(buildMetadata);
             expect(calls).toEqual(['user', 'flare']);
+        });
+
+        test('fails the build and skips the upload when the existing hook throws', async () => {
+            const config = withFlareSourcemaps(
+                { compiler: { runAfterProductionCompile: vi.fn().mockRejectedValue(new Error('user hook failed')) } },
+                { apiKey: 'test-key' },
+            );
+
+            await expect(compilerOf(config).runAfterProductionCompile(buildMetadata)).rejects.toThrow(
+                'user hook failed',
+            );
+            expect(uploadBuildSourcemaps).not.toHaveBeenCalled();
+        });
+
+        test('gives the next build in the same process a new version', async () => {
+            const first = withFlareSourcemaps({}, { apiKey: 'test-key' });
+            await compilerOf(first).runAfterProductionCompile(buildMetadata);
+
+            const second = withFlareSourcemaps({}, { apiKey: 'test-key' });
+
+            expect(compilerOf(second).define.FLARE_SOURCEMAP_VERSION).not.toBe(
+                compilerOf(first).define.FLARE_SOURCEMAP_VERSION,
+            );
         });
 
         test.each([
@@ -176,7 +199,7 @@ describe('withFlareSourcemaps', () => {
             expect(uploadBuildSourcemaps).toHaveBeenCalledWith(
                 expect.objectContaining({
                     apiEndpoint: 'https://custom.flare.test/api',
-                    removeClientSourcemaps: false,
+                    removeSourcemaps: false,
                 }),
             );
         });

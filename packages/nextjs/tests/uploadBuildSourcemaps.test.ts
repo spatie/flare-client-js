@@ -4,8 +4,8 @@ import { join } from 'node:path';
 import { FlareApi } from '@flareapp/flare-api';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 
+import { createTempDir } from '../../flare-api/tests/helpers/tempFiles';
 import { uploadBuildSourcemaps, type UploadBuildSourcemapsOptions } from '../src/uploadBuildSourcemaps';
-import { createTempDir } from './helpers/tempFiles';
 
 describe('uploadBuildSourcemaps', () => {
     let dist: ReturnType<typeof createTempDir>;
@@ -17,7 +17,7 @@ describe('uploadBuildSourcemaps', () => {
             apiEndpoint: 'https://flare.test/api/sourcemaps',
             version: 'v1',
             clientPublicPath: '/_next/',
-            removeClientSourcemaps: true,
+            removeSourcemaps: true,
             ...overrides,
         });
     }
@@ -78,8 +78,19 @@ describe('uploadBuildSourcemaps', () => {
         expect(console.warn).toHaveBeenCalledWith(expect.stringContaining('Flare API returned 500'));
     });
 
+    test('removes the client maps that no bundle names, also when the uploads failed', async () => {
+        dist.write({ 'static/chunks/style.css.map': '{}', 'static/chunks/polyfill.js.map': '{}' });
+        vi.mocked(FlareApi.prototype.uploadSourcemap).mockRejectedValue(new Error('Flare API returned 500'));
+
+        await upload();
+
+        expect(existsSync(join(dist.root, 'static/chunks/style.css.map'))).toBe(false);
+        expect(existsSync(join(dist.root, 'static/chunks/polyfill.js.map'))).toBe(false);
+        expect(existsSync(join(dist.root, 'static/chunks/0bt-def.js.map'))).toBe(true);
+    });
+
     test('keeps every map when removal is off', async () => {
-        await upload({ removeClientSourcemaps: false });
+        await upload({ removeSourcemaps: false });
 
         expect(existsSync(join(dist.root, 'static/chunks/0bt-def.js.map'))).toBe(true);
     });

@@ -2,7 +2,7 @@ import { join } from 'node:path';
 
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 
-import { findSourcemapFiles } from '../src/findSourcemapFiles';
+import { findMapFiles, findSourcemapFiles } from '../src/findSourcemapFiles';
 import { createTempDir } from './helpers/tempFiles';
 
 describe('findSourcemapFiles', () => {
@@ -63,5 +63,30 @@ describe('findSourcemapFiles', () => {
 
     test('returns nothing for a folder that does not exist', () => {
         expect(findSourcemapFiles(join(dir.root, 'missing'))).toEqual([]);
+    });
+});
+
+describe('findMapFiles', () => {
+    let dir: ReturnType<typeof createTempDir>;
+
+    beforeEach(() => {
+        dir = createTempDir();
+    });
+
+    afterEach(() => {
+        dir.remove();
+    });
+
+    test('lists every map, also a map that no bundle names', () => {
+        dir.write({ 'chunks/a.js': 'code', 'chunks/a.js.map': '{}', 'chunks/style.css.map': '{}' });
+
+        expect(findMapFiles(dir.root).sort()).toEqual([
+            join(dir.root, 'chunks/a.js.map'),
+            join(dir.root, 'chunks/style.css.map'),
+        ]);
+    });
+
+    test('returns nothing for a folder that does not exist', () => {
+        expect(findMapFiles(join(dir.root, 'missing'))).toEqual([]);
     });
 });

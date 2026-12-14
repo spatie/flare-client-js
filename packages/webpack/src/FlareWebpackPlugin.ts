@@ -2,19 +2,20 @@ import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-import { describeUploadFailures, FlareApi, removeUploadedSourcemaps, type Sourcemap } from '@flareapp/flare-api';
+import {
+    createLogger,
+    DEFAULT_SOURCEMAP_ENDPOINT,
+    describeUploadFailures,
+    FlareApi,
+    pickUploaded,
+    removeSourcemapFiles,
+    type Sourcemap,
+} from '@flareapp/flare-api';
 import webpack, { type Compiler, type Compilation } from 'webpack';
 
 import type { FlareWebpackPluginOptions } from './types';
 
-function log(message: string, isError = false) {
-    const formatted = `@flareapp/webpack: ${message}`;
-    if (isError) {
-        console.error(formatted);
-    } else {
-        console.log(formatted);
-    }
-}
+const logger = createLogger('@flareapp/webpack');
 
 export class FlareWebpackPlugin {
     private readonly apiKey: string;
@@ -26,7 +27,7 @@ export class FlareWebpackPlugin {
 
     constructor({
         apiKey,
-        apiEndpoint = 'https://flareapp.io/api/sourcemaps',
+        apiEndpoint = DEFAULT_SOURCEMAP_ENDPOINT,
         runInDevelopment = false,
         version = randomUUID(),
         removeSourcemaps = false,
@@ -67,7 +68,7 @@ export class FlareWebpackPlugin {
                 return;
             }
 
-            log(`Uploading ${sourcemaps.length} sourcemap(s) to Flare.`);
+            logger.info(`Uploading ${sourcemaps.length} sourcemap(s) to Flare.`);
 
             const results = await flare.uploadSourcemaps(sourcemaps.map(({ sourcemap }) => sourcemap));
 
@@ -77,16 +78,15 @@ export class FlareWebpackPlugin {
                     compilation.warnings.push(new webpack.WebpackError(`@flareapp/webpack: ${message}`));
                 }
             } else {
-                log('Successfully uploaded all sourcemaps to Flare.');
+                logger.info('Successfully uploaded all sourcemaps to Flare.');
             }
 
             if (this.removeSourcemaps) {
-                removeUploadedSourcemaps(
-                    sourcemaps.map(({ path }) => path),
-                    results,
-                    (message) => log(message, true),
+                removeSourcemapFiles(
+                    pickUploaded(sourcemaps, results).map(({ path }) => path),
+                    logger.error,
                 );
-                log('Removed sourcemap files from build output.');
+                logger.info('Removed sourcemap files from build output.');
             }
         });
     }
@@ -100,12 +100,12 @@ export class FlareWebpackPlugin {
         }
 
         if (!this.runInDevelopment && compiler.options.mode === 'development') {
-            log('Running webpack in development mode, not uploading sourcemaps.');
+            logger.info('Running webpack in development mode, not uploading sourcemaps.');
             return false;
         }
 
         if (compiler.options.watch) {
-            log('Running webpack in watch mode, not uploading sourcemaps.');
+            logger.info('Running webpack in watch mode, not uploading sourcemaps.');
             return false;
         }
 
@@ -170,7 +170,7 @@ export class FlareWebpackPlugin {
                     path: mapPath,
                 });
             } catch (error) {
-                log(`Error reading sourcemap ${mapPath}: ${error}`, true);
+                logger.error(`Error reading sourcemap ${mapPath}: ${error}`);
             }
         }
 

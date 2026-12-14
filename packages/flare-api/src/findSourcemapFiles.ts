@@ -38,7 +38,7 @@ function readTail(path: string): string {
     }
 }
 
-function decode(url: string): string {
+function decodeUriSafely(url: string): string {
     try {
         return decodeURIComponent(url);
     } catch {
@@ -46,8 +46,7 @@ function decode(url: string): string {
     }
 }
 
-// Turbopack gives a client map another hash than its bundle, so the map is found through the bundle's
-// `sourceMappingURL` comment. Without a comment, the map is expected next to the bundle.
+// Turbopack gives a client map another hash than its bundle, so the comment is the only link.
 function findMapPath(sourcePath: string): string | null {
     const url = readTail(sourcePath).match(SOURCE_MAPPING_URL)?.[1];
 
@@ -55,7 +54,7 @@ function findMapPath(sourcePath: string): string | null {
         return null;
     }
 
-    const mapPath = url ? resolve(dirname(sourcePath), decode(url.split(/[?#]/)[0])) : `${sourcePath}.map`;
+    const mapPath = url ? resolve(dirname(sourcePath), decodeUriSafely(url.split(/[?#]/)[0])) : `${sourcePath}.map`;
 
     return existsSync(mapPath) ? mapPath : null;
 }
@@ -65,7 +64,7 @@ export function findSourcemapFiles(dir: string): SourcemapFile[] {
         return [];
     }
 
-    return listFiles(dir).flatMap((sourcePath) => {
+    return listFiles(resolve(dir)).flatMap((sourcePath) => {
         if (!JS_FILE.test(sourcePath)) {
             return [];
         }
@@ -74,4 +73,12 @@ export function findSourcemapFiles(dir: string): SourcemapFile[] {
 
         return mapPath ? [{ sourcePath, mapPath }] : [];
     });
+}
+
+export function findMapFiles(dir: string): string[] {
+    if (!existsSync(dir)) {
+        return [];
+    }
+
+    return listFiles(resolve(dir)).filter((path) => path.endsWith('.map'));
 }

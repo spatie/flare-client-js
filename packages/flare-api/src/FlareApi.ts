@@ -4,6 +4,8 @@ import { deflateRawSync } from 'node:zlib';
 import { settleWithConcurrency } from './settleWithConcurrency';
 import type { LocalSourcemap, Sourcemap } from './types';
 
+export const DEFAULT_SOURCEMAP_ENDPOINT = 'https://flareapp.io/api/sourcemaps';
+
 class FlareApiError extends Error {
     constructor(message: string) {
         super(message);
@@ -51,26 +53,25 @@ export class FlareApi {
         });
     }
 
+    async uploadLocalSourcemap({ originalFile, path }: LocalSourcemap): Promise<void> {
+        return this.uploadSourcemap({ originalFile, content: await readFile(path, 'utf8') });
+    }
+
     uploadSourcemaps(sourcemaps: readonly Sourcemap[]): Promise<PromiseSettledResult<void>[]> {
-        return this.uploadAll(sourcemaps, async (sourcemap) => sourcemap);
-    }
-
-    // Reads each map only when its upload starts, so a large build does not hold every map in memory.
-    uploadLocalSourcemaps(sourcemaps: readonly LocalSourcemap[]): Promise<PromiseSettledResult<void>[]> {
-        return this.uploadAll(sourcemaps, async ({ originalFile, path }) => ({
-            originalFile,
-            content: await readFile(path, 'utf8'),
-        }));
-    }
-
-    private uploadAll<TItem>(
-        items: readonly TItem[],
-        toSourcemap: (item: TItem) => Promise<Sourcemap>,
-    ): Promise<PromiseSettledResult<void>[]> {
         return settleWithConcurrency(
-            items,
+            sourcemaps,
             MAX_CONCURRENT_UPLOADS,
-            async (item) => this.uploadSourcemap(await toSourcemap(item)),
+            async (sourcemap) => this.uploadSourcemap(sourcemap),
+            MAX_FAILED_UPLOADS,
+        );
+    }
+
+    // Each map is read when its upload starts, so a large build does not fill the memory.
+    uploadLocalSourcemaps(sourcemaps: readonly LocalSourcemap[]): Promise<PromiseSettledResult<void>[]> {
+        return settleWithConcurrency(
+            sourcemaps,
+            MAX_CONCURRENT_UPLOADS,
+            (sourcemap) => this.uploadLocalSourcemap(sourcemap),
             MAX_FAILED_UPLOADS,
         );
     }

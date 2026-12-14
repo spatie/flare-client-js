@@ -1,8 +1,7 @@
 export type FlareNextjsPluginOptions = {
     apiKey: string;
     apiEndpoint?: string;
-    // Only used on Next.js before 15.4, where the upload runs as a webpack plugin. On 15.4 and later the
-    // upload runs after `next build` only.
+    // Only used on Next.js before 15.4. Later versions upload after `next build` only.
     runInDevelopment?: boolean;
     version?: string;
     // Delete the generated `.map` files from the build output after they are uploaded to Flare.

@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 
+import { DEFAULT_SOURCEMAP_ENDPOINT } from '@flareapp/flare-api';
 import { FlareWebpackPlugin } from '@flareapp/webpack';
 
 import { resolveNextVersion, supportsBuildHook } from './nextVersion';
@@ -19,10 +20,7 @@ type WebpackContext = { isServer: boolean; dev?: boolean } & Record<string, unkn
 
 type ResolvedOptions = FlareNextjsPluginOptions & { version: string; removeSourcemaps: boolean };
 
-const DEFAULT_API_ENDPOINT = 'https://flareapp.io/api/sourcemaps';
-
-// Next loads this config again in its build workers. They inherit this env, so every process bakes the
-// same version into its bundles as the one the upload uses.
+// Next loads this config again in its build workers. The env gives every worker the same version.
 const VERSION_ENV = '__FLARE_NEXTJS_SOURCEMAP_VERSION';
 
 function resolveVersion(version: string | undefined): string {
@@ -99,16 +97,21 @@ function withBuildHook(config: NextConfig, options: ResolvedOptions): NextConfig
                 ...(options.apiKey ? { FLARE_JS_KEY: options.apiKey } : {}),
             },
             async runAfterProductionCompile(metadata: BuildMetadata) {
-                await userHook?.(metadata);
+                try {
+                    await userHook?.(metadata);
 
-                await uploadBuildSourcemaps({
-                    distDir: metadata.distDir,
-                    apiKey: options.apiKey,
-                    apiEndpoint: options.apiEndpoint ?? DEFAULT_API_ENDPOINT,
-                    version: options.version,
-                    clientPublicPath: resolveClientPublicPath(config, options.publicPath),
-                    removeClientSourcemaps: options.removeSourcemaps,
-                });
+                    await uploadBuildSourcemaps({
+                        distDir: metadata.distDir,
+                        apiKey: options.apiKey,
+                        apiEndpoint: options.apiEndpoint ?? DEFAULT_SOURCEMAP_ENDPOINT,
+                        version: options.version,
+                        clientPublicPath: resolveClientPublicPath(config, options.publicPath),
+                        removeSourcemaps: options.removeSourcemaps,
+                    });
+                } finally {
+                    // The next build in this process must get its own version.
+                    delete process.env[VERSION_ENV];
+                }
             },
         },
     };
