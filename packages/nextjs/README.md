@@ -1,6 +1,6 @@
 # @flareapp/nextjs
 
-Next.js plugin for [Flare](https://flareapp.io) that uploads client-side sourcemaps after each production build. Wraps `@flareapp/webpack` and configures it for Next.js automatically.
+Next.js plugin for [Flare](https://flareapp.io) that uploads client and server sourcemaps after each production build. It works with Turbopack and webpack.
 
 ## Installation
 
@@ -27,10 +27,14 @@ export default withFlareSourcemaps(
 
 This will:
 
-- Enable `productionBrowserSourceMaps` (unless you explicitly set it to `false`)
-- Add the Flare webpack plugin to every build (client, server and edge)
-- Upload sourcemaps to Flare after each production build
-- Remove the client `.map` files from build output by default; server maps stay on disk
+- Enable `productionBrowserSourceMaps` and `experimental.serverSourceMaps`, unless you set them to `false`.
+- Upload the client, server and edge sourcemaps to Flare after each `next build`.
+- Put the sourcemap version in your bundles, so Flare can match each error to its sourcemaps.
+- Remove the client `.map` files from the build output. The server maps stay on disk.
+
+On Next.js 15.4 and later, the upload runs in the `compiler.runAfterProductionCompile` hook, and the version comes from `compiler.define`. This works with Turbopack, the default bundler since Next.js 16, and with `next build --webpack`. If you already use these options, the plugin keeps your values.
+
+On older versions of Next.js, the plugin adds `@flareapp/webpack` to the webpack config instead.
 
 ## Options
 
@@ -40,8 +44,8 @@ This will:
 | `apiEndpoint`      | `string`  | `https://flareapp.io/api/sourcemaps` | Sourcemap upload endpoint                       |
 | `version`          | `string`  | random UUID                          | Sourcemap version identifier                    |
 | `removeSourcemaps` | `boolean` | `true`                               | Delete the client `.map` files after upload     |
-| `runInDevelopment` | `boolean` | `false`                              | Upload sourcemaps in development builds         |
-| `publicPath`       | `string`  | from webpack config                  | Override the public path prepended to filenames |
+| `runInDevelopment` | `boolean` | `false`                              | Upload in development builds (Next.js < 15.4)   |
+| `publicPath`       | `string`  | `<assetPrefix or basePath>/_next/`   | Override the public path prepended to filenames |
 
 ## Error tracking
 
@@ -54,6 +58,7 @@ npm install @flareapp/js @flareapp/react
 ## Compatibility
 
 - Next.js 13+
+- Turbopack builds need Next.js 15.4+
 
 ## Documentation
 

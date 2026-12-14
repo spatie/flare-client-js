@@ -1,6 +1,7 @@
 export type FlareNextjsPluginOptions = {
     apiKey: string;
     apiEndpoint?: string;
+    // Only used on Next.js before 15.4. Later versions upload after `next build` only.
     runInDevelopment?: boolean;
     version?: string;
     // Delete the generated `.map` files from the build output after they are uploaded to Flare.
@@ -11,5 +12,6 @@ export type FlareNextjsPluginOptions = {
     // a browser and removing them costs local stack debugging. `@flareapp/webpack` and `@flareapp/vite`
     // default to false instead, since they never enable emission on your behalf.
     removeSourcemaps?: boolean;
+    // The URL prefix of client files. Defaults to `<assetPrefix or basePath>/_next/`.
     publicPath?: string;
 };

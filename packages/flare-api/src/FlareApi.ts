@@ -1,7 +1,10 @@
+import { readFile } from 'node:fs/promises';
 import { deflateRawSync } from 'node:zlib';
 
 import { settleWithConcurrency } from './settleWithConcurrency';
-import type { Sourcemap } from './types';
+import type { LocalSourcemap, Sourcemap } from './types';
+
+export const DEFAULT_SOURCEMAP_ENDPOINT = 'https://flareapp.io/api/sourcemaps';
 
 class FlareApiError extends Error {
     constructor(message: string) {
@@ -50,11 +53,25 @@ export class FlareApi {
         });
     }
 
+    async uploadLocalSourcemap({ originalFile, path }: LocalSourcemap): Promise<void> {
+        return this.uploadSourcemap({ originalFile, content: await readFile(path, 'utf8') });
+    }
+
     uploadSourcemaps(sourcemaps: readonly Sourcemap[]): Promise<PromiseSettledResult<void>[]> {
         return settleWithConcurrency(
             sourcemaps,
             MAX_CONCURRENT_UPLOADS,
-            (sourcemap) => this.uploadSourcemap(sourcemap),
+            async (sourcemap) => this.uploadSourcemap(sourcemap),
+            MAX_FAILED_UPLOADS,
+        );
+    }
+
+    // Each map is read when its upload starts, so a large build does not fill the memory.
+    uploadLocalSourcemaps(sourcemaps: readonly LocalSourcemap[]): Promise<PromiseSettledResult<void>[]> {
+        return settleWithConcurrency(
+            sourcemaps,
+            MAX_CONCURRENT_UPLOADS,
+            (sourcemap) => this.uploadLocalSourcemap(sourcemap),
             MAX_FAILED_UPLOADS,
         );
     }
