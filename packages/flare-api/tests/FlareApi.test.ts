@@ -1,8 +1,11 @@
+import { join } from 'node:path';
+
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 
 import { describeUploadFailures } from '../src/describeUploadFailures';
 import { FlareApi } from '../src/FlareApi';
 import { createConcurrencyProbe } from './helpers/concurrencyProbe';
+import { createTempDir } from './helpers/tempFiles';
 
 describe('FlareApi', () => {
     beforeEach(() => {
@@ -95,6 +98,29 @@ describe('FlareApi', () => {
             expect(describeUploadFailures(results).at(-1)).toMatch(
                 /^Stopped after 20 failed uploads\. Did not upload the other \d+ sourcemap\(s\)\.$/,
             );
+        });
+    });
+
+    describe('uploadLocalSourcemaps', () => {
+        test('reads each map from disk and rejects only the one that is missing', async () => {
+            vi.mocked(fetch).mockImplementation(async () => new Response('{}', { status: 200 }));
+            const dir = createTempDir();
+            dir.write({ 'a.js.map': '{"version":3}' });
+
+            try {
+                const api = new FlareApi('https://flare.test/api', 'key', 'v1');
+                const results = await api.uploadLocalSourcemaps([
+                    { originalFile: '/a.js', path: join(dir.root, 'a.js.map') },
+                    { originalFile: '/b.js', path: join(dir.root, 'b.js.map') },
+                ]);
+
+                expect(results.map((result) => result.status)).toEqual(['fulfilled', 'rejected']);
+                expect(fetch).toHaveBeenCalledTimes(1);
+                const body = JSON.parse(vi.mocked(fetch).mock.calls[0][1]!.body as string);
+                expect(body.relative_filename).toBe('/a.js');
+            } finally {
+                dir.remove();
+            }
         });
     });
 

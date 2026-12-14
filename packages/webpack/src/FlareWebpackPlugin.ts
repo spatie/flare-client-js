@@ -1,8 +1,8 @@
 import { randomUUID } from 'node:crypto';
-import { readFileSync, unlinkSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-import { describeUploadFailures, FlareApi, type Sourcemap } from '@flareapp/flare-api';
+import { describeUploadFailures, FlareApi, removeUploadedSourcemaps, type Sourcemap } from '@flareapp/flare-api';
 import webpack, { type Compiler, type Compilation } from 'webpack';
 
 import type { FlareWebpackPluginOptions } from './types';
@@ -81,16 +81,11 @@ export class FlareWebpackPlugin {
             }
 
             if (this.removeSourcemaps) {
-                for (let i = 0; i < sourcemaps.length; i++) {
-                    if (results[i].status === 'rejected') {
-                        continue;
-                    }
-                    try {
-                        unlinkSync(sourcemaps[i].path);
-                    } catch (error) {
-                        log(`Error removing ${sourcemaps[i].path}: ${error}`, true);
-                    }
-                }
+                removeUploadedSourcemaps(
+                    sourcemaps.map(({ path }) => path),
+                    results,
+                    (message) => log(message, true),
+                );
                 log('Removed sourcemap files from build output.');
             }
         });
