@@ -9,9 +9,20 @@ function readNextVersion(from: string): string | null {
     }
 }
 
-// The project's Next comes first: in a monorepo, the Next next to this package can be another version.
-export function resolveNextVersion(projectDir = process.cwd()): string | null {
-    return readNextVersion(join(projectDir, 'package.json')) ?? readNextVersion(import.meta.url);
+// `next build <dir>` keeps the working directory, so the entry script comes first: it is in the Next that runs.
+// The Next next to this package comes last: in a monorepo, it can be another version.
+export function resolveNextVersion(
+    from: ReadonlyArray<string | undefined> = [process.argv[1], join(process.cwd(), 'package.json')],
+): string | null {
+    for (const path of [...from, import.meta.url]) {
+        const version = path ? readNextVersion(path) : null;
+
+        if (version) {
+            return version;
+        }
+    }
+
+    return null;
 }
 
 // `compiler.runAfterProductionCompile` exists since 15.4.0-canary.19, so 15.4.0 canaries do not count.

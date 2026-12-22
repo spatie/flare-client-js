@@ -45,10 +45,12 @@
         "release": "release-it"
     },
     "dependencies": {
-        "@flareapp/webpack": "^2.14.1"
+        "@flareapp/webpack": "^2.14.1",
+        "@jridgewell/trace-mapping": "^0.3.31"
     },
     "devDependencies": {
         "@flareapp/flare-api": "*",
+        "@flareapp/test-helpers": "*",
         "next": "^15.0.0",
         "tsdown": "^0.20.3",
         "typescript": "^5.7.0",

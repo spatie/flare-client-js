@@ -47,6 +47,14 @@ On older versions of Next.js, the plugin adds `@flareapp/webpack` to the webpack
 | `runInDevelopment` | `boolean` | `false`                              | Upload in development builds (Next.js < 15.4)   |
 | `publicPath`       | `string`  | `<assetPrefix or basePath>/_next/`   | Override the public path prepended to filenames |
 
+After the upload, the plugin deletes the client `.map` files, so browsers cannot download your source code:
+
+- A map that uploaded is deleted.
+- A map that no bundle names (for example a CSS map) is deleted. It can never upload.
+- A map with a failed upload stays, so you can try again.
+
+Without an `apiKey`, the plugin does not turn on `productionBrowserSourceMaps`.
+
 ## Error tracking
 
 For catching and reporting React errors in your Next.js app, use `@flareapp/react` alongside this plugin:

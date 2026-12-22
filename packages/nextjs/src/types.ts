@@ -12,6 +12,6 @@ export type FlareNextjsPluginOptions = {
     // a browser and removing them costs local stack debugging. `@flareapp/webpack` and `@flareapp/vite`
     // default to false instead, since they never enable emission on your behalf.
     removeSourcemaps?: boolean;
-    // The URL prefix of client files. Defaults to `<assetPrefix or basePath>/_next/`.
+    // Defaults to `<assetPrefix or basePath>/_next/`.
     publicPath?: string;
 };

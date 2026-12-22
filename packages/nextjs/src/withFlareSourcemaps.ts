@@ -18,23 +18,30 @@ type CompilerConfig = {
 type WebpackConfig = { plugins: unknown[]; devtool?: string | false } & Record<string, unknown>;
 type WebpackContext = { isServer: boolean; dev?: boolean } & Record<string, unknown>;
 
-type ResolvedOptions = FlareNextjsPluginOptions & { version: string; removeSourcemaps: boolean };
+type ResolvedOptions = FlareNextjsPluginOptions & { apiEndpoint: string; version: string; removeSourcemaps: boolean };
 
 // Next loads this config again in its build workers. The env gives every worker the same version.
-const VERSION_ENV = '__FLARE_NEXTJS_SOURCEMAP_VERSION';
+export const VERSION_ENV = '__FLARE_NEXTJS_SOURCEMAP_VERSION';
 
-function resolveVersion(version: string | undefined): string {
+// A value from any other process is from an earlier build, for example from a task runner that loaded the config.
+function isFromThisBuild(ownerPid: string): boolean {
+    return (
+        ownerPid === String(process.pid) || ownerPid === String(process.ppid) || process.env.IS_NEXT_WORKER === 'true'
+    );
+}
+
+function resolveSharedVersion(version: string | undefined): string {
     if (version) {
         return version;
     }
 
-    const inherited = process.env[VERSION_ENV];
-    if (inherited) {
+    const [ownerPid, inherited] = process.env[VERSION_ENV]?.split(':') ?? [];
+    if (inherited && isFromThisBuild(ownerPid)) {
         return inherited;
     }
 
     const generated = randomUUID();
-    process.env[VERSION_ENV] = generated;
+    process.env[VERSION_ENV] = `${process.pid}:${generated}`;
 
     return generated;
 }
@@ -57,7 +64,8 @@ function resolveClientPublicPath(nextConfig: NextConfig, override: string | unde
 export function withFlareSourcemaps(nextConfig: NextConfig, options: FlareNextjsPluginOptions): NextConfig {
     const resolved: ResolvedOptions = {
         ...options,
-        version: resolveVersion(options.version),
+        apiEndpoint: options.apiEndpoint ?? DEFAULT_SOURCEMAP_ENDPOINT,
+        version: resolveSharedVersion(options.version),
         // On by default because this wrapper force-enables productionBrowserSourceMaps below, so client .map
         // files would otherwise sit in the served output for anyone to download. Client maps only — server
         // maps are never served to a browser, and deleting them costs local stack debugging.
@@ -68,7 +76,9 @@ export function withFlareSourcemaps(nextConfig: NextConfig, options: FlareNextjs
 
     const config: NextConfig = {
         ...nextConfig,
-        productionBrowserSourceMaps: (nextConfig.productionBrowserSourceMaps as boolean | undefined) ?? true,
+        // Without a key nothing uploads, so nothing removes the public client maps.
+        productionBrowserSourceMaps:
+            (nextConfig.productionBrowserSourceMaps as boolean | undefined) ?? Boolean(options.apiKey),
         experimental: {
             ...existingExperimental,
             // Next.js does not emit server sourcemaps by default. Supported since Next 15.
@@ -101,12 +111,9 @@ function withBuildHook(config: NextConfig, options: ResolvedOptions): NextConfig
                     await userHook?.(metadata);
 
                     await uploadBuildSourcemaps({
+                        ...options,
                         distDir: metadata.distDir,
-                        apiKey: options.apiKey,
-                        apiEndpoint: options.apiEndpoint ?? DEFAULT_SOURCEMAP_ENDPOINT,
-                        version: options.version,
                         clientPublicPath: resolveClientPublicPath(config, options.publicPath),
-                        removeSourcemaps: options.removeSourcemaps,
                     });
                 } finally {
                     // The next build in this process must get its own version.
@@ -117,7 +124,6 @@ function withBuildHook(config: NextConfig, options: ResolvedOptions): NextConfig
     };
 }
 
-// For Next before 15.4, which has no build hook.
 function withWebpackPlugin(config: NextConfig, options: ResolvedOptions): NextConfig {
     const userWebpack = config.webpack as ((c: WebpackConfig, ctx: WebpackContext) => WebpackConfig) | undefined;
 
@@ -130,14 +136,7 @@ function withWebpackPlugin(config: NextConfig, options: ResolvedOptions): NextCo
 
             // The webpack plugin auto-detects the server compiler and emits base-free paths, so registering it for every build is safe.
             webpackConfig.plugins.push(
-                new FlareWebpackPlugin({
-                    apiKey: options.apiKey,
-                    apiEndpoint: options.apiEndpoint,
-                    version: options.version,
-                    runInDevelopment: options.runInDevelopment,
-                    removeSourcemaps: options.removeSourcemaps && !context.isServer,
-                    publicPath: options.publicPath,
-                }),
+                new FlareWebpackPlugin({ ...options, removeSourcemaps: options.removeSourcemaps && !context.isServer }),
             );
 
             // Emit .js.map for production server builds so the plugin has something to upload.

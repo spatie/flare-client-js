@@ -2,14 +2,16 @@ import { join, relative, sep } from 'node:path';
 
 import {
     createLogger,
-    describeUploadFailures,
     FlareApi,
     findMapFiles,
     findSourcemapFiles,
     type LocalSourcemap,
     pickUploaded,
     removeSourcemapFiles,
+    reportUploadResults,
 } from '@flareapp/flare-api';
+
+import { flattenSourcemap } from './flattenSourcemap';
 
 export type UploadBuildSourcemapsOptions = {
     distDir: string;
@@ -28,14 +30,14 @@ const logger = createLogger('@flareapp/nextjs');
 function findBuildSourcemaps(distDir: string, folder: string, filePrefix: string): LocalSourcemap[] {
     return findSourcemapFiles(join(distDir, folder)).map(({ sourcePath, mapPath }) => ({
         originalFile: `${filePrefix}${relative(distDir, sourcePath).split(sep).join('/')}`,
-        path: mapPath,
+        mapPath,
     }));
 }
 
 // Only client maps are served to browsers. Failed uploads keep their map, so a retry still has it.
 function removeClientSourcemaps(distDir: string, client: LocalSourcemap[], uploaded: LocalSourcemap[]): void {
-    const clientPaths = new Set(client.map(({ path }) => path));
-    const uploadedPaths = uploaded.map(({ path }) => path).filter((path) => clientPaths.has(path));
+    const clientPaths = new Set(client.map(({ mapPath }) => mapPath));
+    const uploadedPaths = uploaded.map(({ mapPath }) => mapPath).filter((path) => clientPaths.has(path));
 
     // Next names no bundle for some maps (CSS, polyfills). They can never upload.
     const unlinkedPaths = findMapFiles(join(distDir, CLIENT_FOLDER)).filter((path) => !clientPaths.has(path));
@@ -67,14 +69,12 @@ export async function uploadBuildSourcemaps(options: UploadBuildSourcemapsOption
 
         logger.info(`Uploading ${sourcemaps.length} sourcemap(s) to Flare.`);
 
-        const results = await new FlareApi(apiEndpoint, apiKey, version).uploadLocalSourcemaps(sourcemaps);
+        const results = await new FlareApi(apiEndpoint, apiKey, version).uploadLocalSourcemaps(
+            sourcemaps,
+            flattenSourcemap,
+        );
 
-        const failures = describeUploadFailures(results);
-        if (failures.length > 0) {
-            failures.forEach(logger.warn);
-        } else {
-            logger.info('Successfully uploaded all sourcemaps to Flare.');
-        }
+        reportUploadResults(results, logger.warn, logger.info);
 
         if (removeSourcemaps) {
             removeClientSourcemaps(distDir, client, pickUploaded(sourcemaps, results));

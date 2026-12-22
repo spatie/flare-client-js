@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 
 import { resolveNextVersion } from '../src/nextVersion';
 import { uploadBuildSourcemaps } from '../src/uploadBuildSourcemaps';
-import { withFlareSourcemaps } from '../src/withFlareSourcemaps';
+import { VERSION_ENV, withFlareSourcemaps } from '../src/withFlareSourcemaps';
 
 vi.mock('@flareapp/webpack', () => ({
     FlareWebpackPlugin: vi.fn(),
@@ -30,12 +30,13 @@ function compilerOf(config: Record<string, unknown>): Compiler {
 const buildMetadata = { distDir: '/app/.next', projectDir: '/app' };
 
 beforeEach(() => {
-    delete process.env.__FLARE_NEXTJS_SOURCEMAP_VERSION;
+    delete process.env[VERSION_ENV];
     vi.mocked(resolveNextVersion).mockReturnValue('16.5.1');
 });
 
 afterEach(() => {
     vi.clearAllMocks();
+    vi.unstubAllEnvs();
 });
 
 describe('withFlareSourcemaps', () => {
@@ -43,6 +44,12 @@ describe('withFlareSourcemaps', () => {
         const config = withFlareSourcemaps({}, { apiKey: 'test-key' });
 
         expect(config).toHaveProperty('productionBrowserSourceMaps', true);
+    });
+
+    test('does not enable productionBrowserSourceMaps without an API key', () => {
+        const config = withFlareSourcemaps({}, { apiKey: '' });
+
+        expect(config).toHaveProperty('productionBrowserSourceMaps', false);
     });
 
     test('preserves existing Next.js config properties', () => {
@@ -84,6 +91,28 @@ describe('withFlareSourcemaps', () => {
         expect(compilerOf(second).define.FLARE_SOURCEMAP_VERSION).toBe(
             compilerOf(first).define.FLARE_SOURCEMAP_VERSION,
         );
+    });
+
+    test.each([
+        ['a Next worker', '1', 'true'],
+        ['a child of the build process', String(process.ppid), ''],
+    ])('uses the inherited version in %s', (_, ownerPid, isWorker) => {
+        vi.stubEnv(VERSION_ENV, `${ownerPid}:inherited`);
+        vi.stubEnv('IS_NEXT_WORKER', isWorker);
+
+        const config = withFlareSourcemaps({}, { apiKey: 'test-key' });
+
+        expect(compilerOf(config).define.FLARE_SOURCEMAP_VERSION).toBe('inherited');
+    });
+
+    test('replaces a version that an unrelated process left in the env', () => {
+        vi.stubEnv(VERSION_ENV, '1:stale');
+        vi.stubEnv('IS_NEXT_WORKER', '');
+
+        const config = withFlareSourcemaps({}, { apiKey: 'test-key' });
+
+        expect(compilerOf(config).define.FLARE_SOURCEMAP_VERSION).not.toBe('stale');
+        expect(process.env[VERSION_ENV]).toMatch(new RegExp(`^${process.pid}:`));
     });
 
     describe('on Next 15.4 and later', () => {

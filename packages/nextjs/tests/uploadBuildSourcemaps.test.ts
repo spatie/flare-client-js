@@ -1,14 +1,11 @@
-import { existsSync } from 'node:fs';
-import { join } from 'node:path';
-
 import { FlareApi } from '@flareapp/flare-api';
+import { useTempDir } from '@flareapp/test-helpers/node';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 
-import { createTempDir } from '../../flare-api/tests/helpers/tempFiles';
 import { uploadBuildSourcemaps, type UploadBuildSourcemapsOptions } from '../src/uploadBuildSourcemaps';
 
 describe('uploadBuildSourcemaps', () => {
-    let dist: ReturnType<typeof createTempDir>;
+    const dist = useTempDir();
 
     function upload(overrides: Partial<UploadBuildSourcemapsOptions> = {}) {
         return uploadBuildSourcemaps({
@@ -30,7 +27,6 @@ describe('uploadBuildSourcemaps', () => {
     }
 
     beforeEach(() => {
-        dist = createTempDir();
         dist.write({
             'static/chunks/069-abc.js': 'code\n//# sourceMappingURL=0bt-def.js.map',
             'static/chunks/0bt-def.js.map': '{"version":3}',
@@ -49,7 +45,6 @@ describe('uploadBuildSourcemaps', () => {
 
     afterEach(() => {
         vi.restoreAllMocks();
-        dist.remove();
     });
 
     test('uploads client maps under the public path and server maps under their build path', async () => {
@@ -65,8 +60,8 @@ describe('uploadBuildSourcemaps', () => {
     test('removes the uploaded client maps and keeps the server maps', async () => {
         await upload();
 
-        expect(existsSync(join(dist.root, 'static/chunks/0bt-def.js.map'))).toBe(false);
-        expect(existsSync(join(dist.root, 'server/app/page.js.map'))).toBe(true);
+        expect(dist.exists('static/chunks/0bt-def.js.map')).toBe(false);
+        expect(dist.exists('server/app/page.js.map')).toBe(true);
     });
 
     test('keeps a client map when its upload failed', async () => {
@@ -74,7 +69,7 @@ describe('uploadBuildSourcemaps', () => {
 
         await expect(upload()).resolves.toBeUndefined();
 
-        expect(existsSync(join(dist.root, 'static/chunks/0bt-def.js.map'))).toBe(true);
+        expect(dist.exists('static/chunks/0bt-def.js.map')).toBe(true);
         expect(console.warn).toHaveBeenCalledWith(expect.stringContaining('Flare API returned 500'));
     });
 
@@ -84,15 +79,45 @@ describe('uploadBuildSourcemaps', () => {
 
         await upload();
 
-        expect(existsSync(join(dist.root, 'static/chunks/style.css.map'))).toBe(false);
-        expect(existsSync(join(dist.root, 'static/chunks/polyfill.js.map'))).toBe(false);
-        expect(existsSync(join(dist.root, 'static/chunks/0bt-def.js.map'))).toBe(true);
+        expect(dist.exists('static/chunks/style.css.map')).toBe(false);
+        expect(dist.exists('static/chunks/polyfill.js.map')).toBe(false);
+        expect(dist.exists('static/chunks/0bt-def.js.map')).toBe(true);
+    });
+
+    test('uploads a client map that its bundle names with a full URL', async () => {
+        dist.write({
+            'static/chunks/cdn.js': 'code\n//# sourceMappingURL=https://cdn.test/_next/static/chunks/cdn.js.map',
+            'static/chunks/cdn.js.map': '{"version":3}',
+        });
+
+        await upload();
+
+        expect(uploadedFiles()).toContain('/_next/static/chunks/cdn.js');
+    });
+
+    test('uploads an index map from Turbopack as one map with mappings', async () => {
+        const indexMap = {
+            version: 3,
+            sources: [],
+            sections: [
+                { offset: { line: 0, column: 0 }, map: { version: 3, sources: ['a.ts'], names: [], mappings: 'AAAA' } },
+            ],
+        };
+        dist.write({ 'static/chunks/0bt-def.js.map': JSON.stringify(indexMap) });
+
+        await upload();
+
+        const uploaded = vi
+            .mocked(FlareApi.prototype.uploadSourcemap)
+            .mock.calls.map(([sourcemap]) => sourcemap)
+            .find(({ originalFile }) => originalFile === '/_next/static/chunks/069-abc.js');
+        expect(JSON.parse(uploaded!.content)).toMatchObject({ sources: ['a.ts'], mappings: 'AAAA' });
     });
 
     test('keeps every map when removal is off', async () => {
         await upload({ removeSourcemaps: false });
 
-        expect(existsSync(join(dist.root, 'static/chunks/0bt-def.js.map'))).toBe(true);
+        expect(dist.exists('static/chunks/0bt-def.js.map')).toBe(true);
     });
 
     test('uploads nothing without an API key', async () => {
@@ -103,7 +128,7 @@ describe('uploadBuildSourcemaps', () => {
     });
 
     test('warns when the build has no maps', async () => {
-        await upload({ distDir: join(dist.root, 'empty') });
+        await upload({ distDir: dist.path('empty') });
 
         expect(FlareApi.prototype.uploadSourcemap).not.toHaveBeenCalled();
         expect(console.warn).toHaveBeenCalledWith(expect.stringContaining('No sourcemap files found'));

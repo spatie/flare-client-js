@@ -1,6 +1,6 @@
-import { afterEach, beforeEach, describe, expect, test } from 'vitest';
+import { useTempDir } from '@flareapp/test-helpers/node';
+import { describe, expect, test } from 'vitest';
 
-import { createTempDir } from '../../flare-api/tests/helpers/tempFiles';
 import { resolveNextVersion, supportsBuildHook } from '../src/nextVersion';
 
 describe('supportsBuildHook', () => {
@@ -25,23 +25,30 @@ describe('supportsBuildHook', () => {
 });
 
 describe('resolveNextVersion', () => {
-    let project: ReturnType<typeof createTempDir>;
-
-    beforeEach(() => {
-        project = createTempDir();
-    });
-
-    afterEach(() => {
-        project.remove();
-    });
+    const project = useTempDir();
 
     test('reads the version of the Next in the project', () => {
         project.write({ 'node_modules/next/package.json': '{"name":"next","version":"13.5.11"}' });
 
-        expect(resolveNextVersion(project.root)).toBe('13.5.11');
+        expect(resolveNextVersion([project.path('package.json')])).toBe('13.5.11');
+    });
+
+    test('prefers the Next that runs the build over the Next in the working directory', () => {
+        project.write({
+            'app/node_modules/next/package.json': '{"name":"next","version":"16.5.1"}',
+            'app/node_modules/next/dist/bin/next': '',
+            'node_modules/next/package.json': '{"name":"next","version":"14.2.35"}',
+        });
+
+        const version = resolveNextVersion([
+            project.path('app/node_modules/next/dist/bin/next'),
+            project.path('package.json'),
+        ]);
+
+        expect(version).toBe('16.5.1');
     });
 
     test('uses the Next next to this package when the project has none', () => {
-        expect(resolveNextVersion(project.root)).toMatch(/^\d+\.\d+\.\d+/);
+        expect(resolveNextVersion([undefined, project.path('package.json')])).toMatch(/^\d+\.\d+\.\d+/);
     });
 });
