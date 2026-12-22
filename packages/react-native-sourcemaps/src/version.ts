@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 
 import { LOG_PREFIX } from './constants';
+import { logger } from './logger';
 
 export type ResolveVersionOptions = {
     /** Explicit version (e.g. CLI `--version`). Highest precedence. */
@@ -27,8 +28,8 @@ export function resolveVersion({ version, cwd = process.cwd() }: ResolveVersionO
 
     const pkgVersion = readPackageVersion(cwd);
     if (pkgVersion) {
-        console.warn(
-            `${LOG_PREFIX}: No version provided (--version or FLARE_SOURCEMAP_VERSION). ` +
+        logger.warn(
+            `No version provided (--version or FLARE_SOURCEMAP_VERSION). ` +
                 `Falling back to package.json version "${pkgVersion}". Use the same version when ` +
                 `building the bundle and uploading the map, or symbolication will silently fail.`,
         );

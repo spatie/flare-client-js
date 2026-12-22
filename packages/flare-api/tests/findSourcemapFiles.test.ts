@@ -1,20 +1,10 @@
-import { join } from 'node:path';
-
-import { afterEach, beforeEach, describe, expect, test } from 'vitest';
+import { useTempDir } from '@flareapp/test-helpers/node';
+import { describe, expect, test } from 'vitest';
 
 import { findMapFiles, findSourcemapFiles } from '../src/findSourcemapFiles';
-import { createTempDir } from './helpers/tempFiles';
 
 describe('findSourcemapFiles', () => {
-    let dir: ReturnType<typeof createTempDir>;
-
-    beforeEach(() => {
-        dir = createTempDir();
-    });
-
-    afterEach(() => {
-        dir.remove();
-    });
+    const dir = useTempDir();
 
     test('pairs a bundle with the map that its sourceMappingURL comment names', () => {
         dir.write({
@@ -23,7 +13,7 @@ describe('findSourcemapFiles', () => {
         });
 
         expect(findSourcemapFiles(dir.root)).toEqual([
-            { sourcePath: join(dir.root, 'chunks/069-abc.js'), mapPath: join(dir.root, 'chunks/0bt-def.js.map') },
+            { sourcePath: dir.path('chunks/069-abc.js'), mapPath: dir.path('chunks/0bt-def.js.map') },
         ]);
     });
 
@@ -34,16 +24,39 @@ describe('findSourcemapFiles', () => {
         });
 
         expect(findSourcemapFiles(dir.root)).toEqual([
-            { sourcePath: join(dir.root, 'ssr/[root]__a._.js'), mapPath: join(dir.root, 'ssr/[root]__a._.js.map') },
+            { sourcePath: dir.path('ssr/[root]__a._.js'), mapPath: dir.path('ssr/[root]__a._.js.map') },
         ]);
+    });
+
+    test.each(['https://cdn.test/_next/static/chunks/a.js.map', '/_next/static/chunks/a.js.map?v=1'])(
+        'uses the map next to the bundle when the comment is %s',
+        (url) => {
+            dir.write({ 'chunks/a.js': `code\n//# sourceMappingURL=${url}`, 'chunks/a.js.map': '{}' });
+
+            expect(findSourcemapFiles(dir.root)).toEqual([
+                { sourcePath: dir.path('chunks/a.js'), mapPath: dir.path('chunks/a.js.map') },
+            ]);
+        },
+    );
+
+    test('skips a map outside the searched folder', () => {
+        dir.write({ 'build/chunks/a.js': 'code\n//# sourceMappingURL=../../secret.js.map', 'secret.js.map': '{}' });
+
+        expect(findSourcemapFiles(dir.path('build'))).toEqual([]);
+    });
+
+    test('ignores a comment that is not at the end of the bundle', () => {
+        dir.write({ 'a.js': '//# sourceMappingURL=other.js.map\ncode();\n', 'a.js.map': '{}', 'other.js.map': '{}' });
+
+        expect(findSourcemapFiles(dir.root).map(({ mapPath }) => mapPath)).toEqual([dir.path('a.js.map')]);
     });
 
     test('uses the map next to the bundle when there is no comment', () => {
         dir.write({ 'app/page.js': 'code', 'app/page.js.map': '{}', 'app/page.mjs': 'code', 'app/page.mjs.map': '{}' });
 
         expect(findSourcemapFiles(dir.root).map(({ mapPath }) => mapPath)).toEqual([
-            join(dir.root, 'app/page.js.map'),
-            join(dir.root, 'app/page.mjs.map'),
+            dir.path('app/page.js.map'),
+            dir.path('app/page.mjs.map'),
         ]);
     });
 
@@ -62,31 +75,20 @@ describe('findSourcemapFiles', () => {
     });
 
     test('returns nothing for a folder that does not exist', () => {
-        expect(findSourcemapFiles(join(dir.root, 'missing'))).toEqual([]);
+        expect(findSourcemapFiles(dir.path('missing'))).toEqual([]);
     });
 });
 
 describe('findMapFiles', () => {
-    let dir: ReturnType<typeof createTempDir>;
-
-    beforeEach(() => {
-        dir = createTempDir();
-    });
-
-    afterEach(() => {
-        dir.remove();
-    });
+    const dir = useTempDir();
 
     test('lists every map, also a map that no bundle names', () => {
         dir.write({ 'chunks/a.js': 'code', 'chunks/a.js.map': '{}', 'chunks/style.css.map': '{}' });
 
-        expect(findMapFiles(dir.root).sort()).toEqual([
-            join(dir.root, 'chunks/a.js.map'),
-            join(dir.root, 'chunks/style.css.map'),
-        ]);
+        expect(findMapFiles(dir.root).sort()).toEqual([dir.path('chunks/a.js.map'), dir.path('chunks/style.css.map')]);
     });
 
     test('returns nothing for a folder that does not exist', () => {
-        expect(findMapFiles(join(dir.root, 'missing'))).toEqual([]);
+        expect(findMapFiles(dir.path('missing'))).toEqual([]);
     });
 });

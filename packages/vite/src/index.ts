@@ -5,10 +5,10 @@ import { resolve } from 'node:path';
 import {
     createLogger,
     DEFAULT_SOURCEMAP_ENDPOINT,
-    describeUploadFailures,
     FlareApi,
     pickUploaded,
     removeSourcemapFiles,
+    reportUploadResults,
 } from '@flareapp/flare-api';
 import { type Plugin, type ResolvedConfig } from 'vite';
 
@@ -151,13 +151,10 @@ export default function flareSourcemaps({
                 const uploaded = pickUploaded(pending, results);
                 uploaded.forEach(({ key }) => uploadedKeys.add(key));
 
-                const failedCount = pending.length - uploaded.length;
+                reportUploadResults(results, logger.error, logger.info);
 
-                if (failedCount > 0) {
-                    describeUploadFailures(results).forEach(logger.error);
-                    logger.error(`${failedCount}/${pending.length} sourcemap upload(s) failed.`);
-                } else {
-                    logger.info('Successfully uploaded all sourcemaps to Flare.');
+                if (uploaded.length < pending.length) {
+                    logger.error(`${pending.length - uploaded.length}/${pending.length} sourcemap upload(s) failed.`);
                 }
             }
 

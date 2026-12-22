@@ -5,5 +5,5 @@ export type Sourcemap = {
 
 export type LocalSourcemap = {
     originalFile: string;
-    path: string;
+    mapPath: string;
 };

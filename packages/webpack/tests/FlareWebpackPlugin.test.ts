@@ -1,4 +1,4 @@
-import { readFileSync, unlinkSync } from 'node:fs';
+import { unlinkSync } from 'node:fs';
 
 import { FlareApi } from '@flareapp/flare-api';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
@@ -24,8 +24,11 @@ vi.mock('webpack', () => {
 });
 
 vi.mock('node:fs', () => ({
-    readFileSync: vi.fn(),
     unlinkSync: vi.fn(),
+}));
+
+vi.mock('node:fs/promises', () => ({
+    readFile: vi.fn(async () => '{"mappings":""}'),
 }));
 
 beforeEach(() => {
@@ -166,7 +169,6 @@ describe('FlareWebpackPlugin', () => {
 
     describe('sourcemap discovery', () => {
         test('finds .js.map files from chunk auxiliaryFiles', async () => {
-            vi.mocked(readFileSync).mockReturnValue('{"mappings":""}');
             vi.mocked(FlareApi.prototype.uploadSourcemap).mockResolvedValue();
 
             const plugin = new FlareWebpackPlugin({ apiKey: 'test-key' });
@@ -187,8 +189,7 @@ describe('FlareWebpackPlugin', () => {
         });
 
         test('hands every sourcemap to one pooled upload', async () => {
-            vi.mocked(readFileSync).mockReturnValue('{"mappings":""}');
-            const pooledUpload = vi.spyOn(FlareApi.prototype, 'uploadSourcemaps');
+            const pooledUpload = vi.spyOn(FlareApi.prototype, 'uploadLocalSourcemaps');
 
             const plugin = new FlareWebpackPlugin({ apiKey: 'test-key' });
             const { compiler, tapPromise } = createMockCompiler();
@@ -231,7 +232,6 @@ describe('FlareWebpackPlugin', () => {
 
     describe('sourcemap removal', () => {
         test('removes sourcemap files when removeSourcemaps is true', async () => {
-            vi.mocked(readFileSync).mockReturnValue('{"mappings":""}');
             vi.mocked(unlinkSync).mockImplementation(() => {});
             vi.mocked(FlareApi.prototype.uploadSourcemap).mockResolvedValue();
 
@@ -250,7 +250,6 @@ describe('FlareWebpackPlugin', () => {
         });
 
         test('does not remove sourcemaps for failed uploads', async () => {
-            vi.mocked(readFileSync).mockReturnValue('{"mappings":""}');
             vi.mocked(unlinkSync).mockImplementation(() => {});
             vi.mocked(FlareApi.prototype.uploadSourcemap)
                 .mockRejectedValueOnce(new Error('upload failed'))
@@ -277,7 +276,6 @@ describe('FlareWebpackPlugin', () => {
 
     describe('publicPath', () => {
         test('defaults to / when no publicPath configured', async () => {
-            vi.mocked(readFileSync).mockReturnValue('{"mappings":""}');
             vi.mocked(FlareApi.prototype.uploadSourcemap).mockResolvedValue();
 
             const plugin = new FlareWebpackPlugin({ apiKey: 'test-key' });
@@ -297,7 +295,6 @@ describe('FlareWebpackPlugin', () => {
         });
 
         test('reads publicPath from compiler.options.output', async () => {
-            vi.mocked(readFileSync).mockReturnValue('{"mappings":""}');
             vi.mocked(FlareApi.prototype.uploadSourcemap).mockResolvedValue();
 
             const plugin = new FlareWebpackPlugin({ apiKey: 'test-key' });
@@ -317,7 +314,6 @@ describe('FlareWebpackPlugin', () => {
         });
 
         test('option overrides compiler publicPath', async () => {
-            vi.mocked(readFileSync).mockReturnValue('{"mappings":""}');
             vi.mocked(FlareApi.prototype.uploadSourcemap).mockResolvedValue();
 
             const plugin = new FlareWebpackPlugin({ apiKey: 'test-key', publicPath: '/custom/' });
@@ -337,7 +333,6 @@ describe('FlareWebpackPlugin', () => {
         });
 
         test('treats "auto" as default /', async () => {
-            vi.mocked(readFileSync).mockReturnValue('{"mappings":""}');
             vi.mocked(FlareApi.prototype.uploadSourcemap).mockResolvedValue();
 
             const plugin = new FlareWebpackPlugin({ apiKey: 'test-key' });
@@ -359,7 +354,6 @@ describe('FlareWebpackPlugin', () => {
 
     describe('server builds', () => {
         test('omits the publicPath prefix for node target builds', async () => {
-            vi.mocked(readFileSync).mockReturnValue('{"mappings":""}');
             vi.mocked(FlareApi.prototype.uploadSourcemap).mockResolvedValue();
 
             const plugin = new FlareWebpackPlugin({ apiKey: 'test-key' });
@@ -379,7 +373,6 @@ describe('FlareWebpackPlugin', () => {
         });
 
         test('detects versioned node targets like "node10"', async () => {
-            vi.mocked(readFileSync).mockReturnValue('{"mappings":""}');
             vi.mocked(FlareApi.prototype.uploadSourcemap).mockResolvedValue();
 
             const plugin = new FlareWebpackPlugin({ apiKey: 'test-key' });
@@ -399,7 +392,6 @@ describe('FlareWebpackPlugin', () => {
         });
 
         test('detects Next.js server compiler by name', async () => {
-            vi.mocked(readFileSync).mockReturnValue('{"mappings":""}');
             vi.mocked(FlareApi.prototype.uploadSourcemap).mockResolvedValue();
 
             const plugin = new FlareWebpackPlugin({ apiKey: 'test-key' });
@@ -419,7 +411,6 @@ describe('FlareWebpackPlugin', () => {
         });
 
         test('keeps the publicPath prefix for browser target builds', async () => {
-            vi.mocked(readFileSync).mockReturnValue('{"mappings":""}');
             vi.mocked(FlareApi.prototype.uploadSourcemap).mockResolvedValue();
 
             const plugin = new FlareWebpackPlugin({ apiKey: 'test-key' });

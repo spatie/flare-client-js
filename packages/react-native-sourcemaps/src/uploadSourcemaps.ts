@@ -1,12 +1,10 @@
 import { readFileSync } from 'node:fs';
 import { basename } from 'node:path';
 
-import { createLogger, DEFAULT_SOURCEMAP_ENDPOINT, FlareApi } from '@flareapp/flare-api';
+import { DEFAULT_SOURCEMAP_ENDPOINT, FlareApi } from '@flareapp/flare-api';
 
-import { LOG_PREFIX } from './constants';
+import { logger } from './logger';
 import { resolveVersion } from './version';
-
-const logger = createLogger(LOG_PREFIX);
 
 export type UploadSourcemapsOptions = {
     /** Flare project API key. */

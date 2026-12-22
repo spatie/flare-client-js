@@ -1,5 +1,5 @@
 import { closeSync, existsSync, fstatSync, openSync, readdirSync, readSync } from 'node:fs';
-import { dirname, join, resolve } from 'node:path';
+import { basename, dirname, join, resolve, sep } from 'node:path';
 
 export type SourcemapFile = {
     sourcePath: string;
@@ -11,6 +11,10 @@ const SOURCE_MAPPING_URL = /\/\/[#@] sourceMappingURL=(\S+)\s*$/;
 const TAIL_BYTES = 4096;
 
 function listFiles(dir: string): string[] {
+    if (!existsSync(dir)) {
+        return [];
+    }
+
     return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
         const path = join(dir, entry.name);
 
@@ -47,38 +51,43 @@ function decodeUriSafely(url: string): string {
 }
 
 // Turbopack gives a client map another hash than its bundle, so the comment is the only link.
-function findMapPath(sourcePath: string): string | null {
+function findMapPath(sourcePath: string, root: string): string | null {
     const url = readTail(sourcePath).match(SOURCE_MAPPING_URL)?.[1];
 
     if (url?.startsWith('data:')) {
         return null;
     }
 
-    const mapPath = url ? resolve(dirname(sourcePath), decodeUriSafely(url.split(/[?#]/)[0])) : `${sourcePath}.map`;
+    if (!url) {
+        return existsSync(`${sourcePath}.map`) ? `${sourcePath}.map` : null;
+    }
 
-    return existsSync(mapPath) ? mapPath : null;
+    const mapUrl = decodeUriSafely(url.split(/[?#]/)[0]);
+    const folder = dirname(sourcePath);
+
+    // A full URL or a public path is not a file path. The map is then next to its bundle.
+    // A map outside the searched folder is not from this build.
+    return (
+        [resolve(folder, mapUrl), join(folder, basename(mapUrl))].find(
+            (path) => path.startsWith(`${root}${sep}`) && existsSync(path),
+        ) ?? null
+    );
 }
 
 export function findSourcemapFiles(dir: string): SourcemapFile[] {
-    if (!existsSync(dir)) {
-        return [];
-    }
+    const root = resolve(dir);
 
-    return listFiles(resolve(dir)).flatMap((sourcePath) => {
+    return listFiles(root).flatMap((sourcePath) => {
         if (!JS_FILE.test(sourcePath)) {
             return [];
         }
 
-        const mapPath = findMapPath(sourcePath);
+        const mapPath = findMapPath(sourcePath, root);
 
         return mapPath ? [{ sourcePath, mapPath }] : [];
     });
 }
 
 export function findMapFiles(dir: string): string[] {
-    if (!existsSync(dir)) {
-        return [];
-    }
-
     return listFiles(resolve(dir)).filter((path) => path.endsWith('.map'));
 }
