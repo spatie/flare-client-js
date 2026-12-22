@@ -1,19 +1,25 @@
 import { randomUUID } from 'node:crypto';
-import { readFileSync, unlinkSync } from 'node:fs';
 import { join } from 'node:path';
 
-import { describeUploadFailures, FlareApi, type Sourcemap } from '@flareapp/flare-api';
+import {
+    createLogger,
+    DEFAULT_SOURCEMAP_ENDPOINT,
+    FlareApi,
+    type LocalSourcemap,
+    pickUploaded,
+    removeSourcemapFiles,
+    reportUploadResults,
+} from '@flareapp/flare-api';
 import webpack, { type Compiler, type Compilation } from 'webpack';
 
 import type { FlareWebpackPluginOptions } from './types';
 
-function log(message: string, isError = false) {
-    const formatted = `@flareapp/webpack: ${message}`;
-    if (isError) {
-        console.error(formatted);
-    } else {
-        console.log(formatted);
-    }
+const LOG_PREFIX = '@flareapp/webpack';
+
+const logger = createLogger(LOG_PREFIX);
+
+function pushWarning(compilation: Compilation, message: string): void {
+    compilation.warnings.push(new webpack.WebpackError(`${LOG_PREFIX}: ${message}`));
 }
 
 export class FlareWebpackPlugin {
@@ -26,7 +32,7 @@ export class FlareWebpackPlugin {
 
     constructor({
         apiKey,
-        apiEndpoint = 'https://flareapp.io/api/sourcemaps',
+        apiEndpoint = DEFAULT_SOURCEMAP_ENDPOINT,
         runInDevelopment = false,
         version = randomUUID(),
         removeSourcemaps = false,
@@ -59,58 +65,42 @@ export class FlareWebpackPlugin {
             const sourcemaps = this.getSourcemaps(compilation, resolvedPublicPath, isServer);
 
             if (!sourcemaps.length) {
-                compilation.warnings.push(
-                    new webpack.WebpackError(
-                        '@flareapp/webpack: No sourcemap files found. Make sure sourcemaps are enabled in your webpack config.',
-                    ),
+                pushWarning(
+                    compilation,
+                    'No sourcemap files found. Make sure sourcemaps are enabled in your webpack config.',
                 );
                 return;
             }
 
-            log(`Uploading ${sourcemaps.length} sourcemap(s) to Flare.`);
+            logger.info(`Uploading ${sourcemaps.length} sourcemap(s) to Flare.`);
 
-            const results = await flare.uploadSourcemaps(sourcemaps.map(({ sourcemap }) => sourcemap));
+            const results = await flare.uploadLocalSourcemaps(sourcemaps);
 
-            const failures = describeUploadFailures(results);
-            if (failures.length > 0) {
-                for (const message of failures) {
-                    compilation.warnings.push(new webpack.WebpackError(`@flareapp/webpack: ${message}`));
-                }
-            } else {
-                log('Successfully uploaded all sourcemaps to Flare.');
-            }
+            reportUploadResults(results, (message) => pushWarning(compilation, message), logger.info);
 
             if (this.removeSourcemaps) {
-                for (let i = 0; i < sourcemaps.length; i++) {
-                    if (results[i].status === 'rejected') {
-                        continue;
-                    }
-                    try {
-                        unlinkSync(sourcemaps[i].path);
-                    } catch (error) {
-                        log(`Error removing ${sourcemaps[i].path}: ${error}`, true);
-                    }
-                }
-                log('Removed sourcemap files from build output.');
+                removeSourcemapFiles(
+                    pickUploaded(sourcemaps, results).map(({ mapPath }) => mapPath),
+                    logger.error,
+                );
+                logger.info('Removed sourcemap files from build output.');
             }
         });
     }
 
     private shouldUpload(compiler: Compiler, compilation: Compilation): boolean {
         if (!this.apiKey) {
-            compilation.warnings.push(
-                new webpack.WebpackError('@flareapp/webpack: No Flare API key provided, not uploading sourcemaps.'),
-            );
+            pushWarning(compilation, 'No Flare API key provided, not uploading sourcemaps.');
             return false;
         }
 
         if (!this.runInDevelopment && compiler.options.mode === 'development') {
-            log('Running webpack in development mode, not uploading sourcemaps.');
+            logger.info('Running webpack in development mode, not uploading sourcemaps.');
             return false;
         }
 
         if (compiler.options.watch) {
-            log('Running webpack in watch mode, not uploading sourcemaps.');
+            logger.info('Running webpack in watch mode, not uploading sourcemaps.');
             return false;
         }
 
@@ -147,13 +137,9 @@ export class FlareWebpackPlugin {
         return '/';
     }
 
-    private getSourcemaps(
-        compilation: Compilation,
-        publicPath: string,
-        isServer: boolean,
-    ): Array<{ sourcemap: Sourcemap; path: string }> {
+    private getSourcemaps(compilation: Compilation, publicPath: string, isServer: boolean): LocalSourcemap[] {
         const outputPath = compilation.getPath(compilation.compiler.outputPath);
-        const sourcemaps: Array<{ sourcemap: Sourcemap; path: string }> = [];
+        const sourcemaps: LocalSourcemap[] = [];
 
         for (const chunk of compilation.chunks) {
             const jsFile = [...chunk.files].find((file) => file.endsWith('.js'));
@@ -163,20 +149,12 @@ export class FlareWebpackPlugin {
                 continue;
             }
 
-            const mapPath = join(outputPath, mapFile);
-
-            try {
-                const content = readFileSync(mapPath, 'utf8');
-                // Server runtime frames are file:// paths, not URLs, so the public-path prefix breaks
-                // backend suffix matching. Upload the bundle-relative path for server builds.
-                const originalFile = isServer ? jsFile : `${publicPath}${jsFile}`;
-                sourcemaps.push({
-                    sourcemap: { originalFile, content },
-                    path: mapPath,
-                });
-            } catch (error) {
-                log(`Error reading sourcemap ${mapPath}: ${error}`, true);
-            }
+            // Server runtime frames are file:// paths, not URLs, so the public-path prefix breaks
+            // backend suffix matching. Upload the bundle-relative path for server builds.
+            sourcemaps.push({
+                originalFile: isServer ? jsFile : `${publicPath}${jsFile}`,
+                mapPath: join(outputPath, mapFile),
+            });
         }
 
         return sourcemaps;

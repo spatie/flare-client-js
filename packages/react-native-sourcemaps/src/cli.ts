@@ -2,8 +2,8 @@ import { dirname } from 'node:path';
 
 import { printFailureBanner } from './banner';
 import { readFlareConfig } from './config';
-import { LOG_PREFIX } from './constants';
 import { loadEnvFiles } from './env';
+import { logger } from './logger';
 import { uploadSourcemaps } from './uploadSourcemaps';
 import { resolveAutoVersion } from './version';
 
@@ -52,14 +52,14 @@ export async function runCli(argv: string[]): Promise<void> {
     const { command, flags } = parseArgs(argv);
 
     if (command !== 'upload') {
-        console.error(`${LOG_PREFIX}: Unknown command "${command ?? ''}".\n${USAGE}`);
+        logger.error(`Unknown command "${command ?? ''}".\n${USAGE}`);
         process.exitCode = 1;
         return;
     }
 
     const sourcemap = flags.sourcemap;
     if (!sourcemap) {
-        console.error(`${LOG_PREFIX}: --sourcemap is required.\n${USAGE}`);
+        logger.error(`--sourcemap is required.\n${USAGE}`);
         process.exitCode = 1;
         return;
     }

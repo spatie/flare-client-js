@@ -35,6 +35,7 @@
         "typescript": "tsc --noEmit"
     },
     "devDependencies": {
+        "@flareapp/test-helpers": "*",
         "tsdown": "^0.20.3",
         "typescript": "^5.7.0",
         "vitest": "^4.0.0"

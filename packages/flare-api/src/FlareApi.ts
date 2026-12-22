@@ -1,7 +1,10 @@
+import { readFile } from 'node:fs/promises';
 import { deflateRawSync } from 'node:zlib';
 
 import { settleWithConcurrency } from './settleWithConcurrency';
-import type { Sourcemap } from './types';
+import type { LocalSourcemap, Sourcemap } from './types';
+
+export const DEFAULT_SOURCEMAP_ENDPOINT = 'https://flareapp.io/api/sourcemaps';
 
 class FlareApiError extends Error {
     constructor(message: string) {
@@ -32,6 +35,8 @@ function describeNetworkError(error: unknown): string {
     return detail ? `${error.message} (${detail})` : error.message;
 }
 
+type PrepareContent = (content: string) => string;
+
 export class FlareApi {
     constructor(
         private readonly endpoint: string,
@@ -39,7 +44,8 @@ export class FlareApi {
         private readonly version: string,
     ) {}
 
-    uploadSourcemap(sourcemap: Sourcemap): Promise<void> {
+    // Async, so a compression error rejects and does not throw into the upload pool.
+    async uploadSourcemap(sourcemap: Sourcemap): Promise<void> {
         const base64GzipSourcemap = deflateRawSync(sourcemap.content).toString('base64');
 
         return this.postWithRetry({
@@ -50,11 +56,31 @@ export class FlareApi {
         });
     }
 
+    async uploadLocalSourcemap(
+        { originalFile, mapPath }: LocalSourcemap,
+        prepare: PrepareContent = (content) => content,
+    ): Promise<void> {
+        return this.uploadSourcemap({ originalFile, content: prepare(await readFile(mapPath, 'utf8')) });
+    }
+
     uploadSourcemaps(sourcemaps: readonly Sourcemap[]): Promise<PromiseSettledResult<void>[]> {
         return settleWithConcurrency(
             sourcemaps,
             MAX_CONCURRENT_UPLOADS,
             (sourcemap) => this.uploadSourcemap(sourcemap),
+            MAX_FAILED_UPLOADS,
+        );
+    }
+
+    // Each map is read when its upload starts, so a large build does not fill the memory.
+    uploadLocalSourcemaps(
+        sourcemaps: readonly LocalSourcemap[],
+        prepare?: PrepareContent,
+    ): Promise<PromiseSettledResult<void>[]> {
+        return settleWithConcurrency(
+            sourcemaps,
+            MAX_CONCURRENT_UPLOADS,
+            (sourcemap) => this.uploadLocalSourcemap(sourcemap, prepare),
             MAX_FAILED_UPLOADS,
         );
     }

@@ -1,3 +1,4 @@
+import { useTempDir } from '@flareapp/test-helpers/node';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 
 import { describeUploadFailures } from '../src/describeUploadFailures';
@@ -95,6 +96,48 @@ describe('FlareApi', () => {
             expect(describeUploadFailures(results).at(-1)).toMatch(
                 /^Stopped after 20 failed uploads\. Did not upload the other \d+ sourcemap\(s\)\.$/,
             );
+        });
+    });
+
+    describe('uploadLocalSourcemaps', () => {
+        const dir = useTempDir();
+
+        test('uploads at most 10 maps at the same time and reads a map only when its upload starts', async () => {
+            const probe = createConcurrencyProbe();
+            vi.mocked(fetch).mockImplementation(() => probe.start().then(() => new Response('{}', { status: 200 })));
+            const names = Array.from({ length: 11 }, (_, i) => `chunk-${i}.js.map`);
+            dir.write(Object.fromEntries(names.slice(0, 10).map((name) => [name, '{}'])));
+
+            const api = new FlareApi('https://flare.test/api', 'key', 'v1');
+            const upload = api.uploadLocalSourcemaps(
+                names.map((name) => ({ originalFile: `/${name}`, mapPath: dir.path(name) })),
+            );
+
+            await vi.waitFor(() => expect(probe.running).toBe(10));
+            dir.write({ [names[10]]: '{}' });
+            probe.releaseOne();
+            await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(11));
+            await probe.drain();
+            const results = await upload;
+
+            expect(probe.peak).toBe(10);
+            expect(results.map((result) => result.status)).toEqual(names.map(() => 'fulfilled'));
+        });
+
+        test('reads each map from disk and rejects only the one that is missing', async () => {
+            vi.mocked(fetch).mockImplementation(async () => new Response('{}', { status: 200 }));
+            dir.write({ 'a.js.map': '{"version":3}' });
+
+            const api = new FlareApi('https://flare.test/api', 'key', 'v1');
+            const results = await api.uploadLocalSourcemaps([
+                { originalFile: '/a.js', mapPath: dir.path('a.js.map') },
+                { originalFile: '/b.js', mapPath: dir.path('b.js.map') },
+            ]);
+
+            expect(results.map((result) => result.status)).toEqual(['fulfilled', 'rejected']);
+            expect(fetch).toHaveBeenCalledTimes(1);
+            const body = JSON.parse(vi.mocked(fetch).mock.calls[0][1]!.body as string);
+            expect(body.relative_filename).toBe('/a.js');
         });
     });
 

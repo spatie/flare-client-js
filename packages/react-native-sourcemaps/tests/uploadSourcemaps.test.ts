@@ -5,7 +5,10 @@ import { afterEach, describe, expect, test, vi } from 'vitest';
 
 import { uploadSourcemaps } from '../src/uploadSourcemaps';
 
-vi.mock('@flareapp/flare-api');
+vi.mock('@flareapp/flare-api', async (importOriginal) => ({
+    ...(await importOriginal<typeof import('@flareapp/flare-api')>()),
+    FlareApi: vi.fn(),
+}));
 vi.mock('node:fs', () => ({ readFileSync: vi.fn() }));
 
 afterEach(() => {
